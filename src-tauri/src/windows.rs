@@ -1,6 +1,7 @@
 use crate::state::{
-    broadcast_stickies, delete_sticky_config_and_file, emit_message, ensure_id_in_stickies_config,
-    first_line_title, persist_and_broadcast_stickies, read_json_file, to_top, AppState,
+    broadcast_stickies, delete_sticky_config_and_file, emit_message, emit_message_to_window,
+    ensure_id_in_stickies_config, first_line_title, persist_and_broadcast_stickies,
+    read_json_file, to_top, AppState,
 };
 use serde_json::json;
 use std::fs;
@@ -8,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -113,7 +114,7 @@ pub fn create_settings_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
-        let _ = window.emit("message", json!({ "type": "reloadFileModeSettings" }));
+        emit_message_to_window(app, "settings", json!({ "type": "reloadFileModeSettings" }));
         return;
     }
     let result = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html".into()))
@@ -917,9 +918,11 @@ pub fn change_sticky_color(app: &AppHandle, state: &AppState, sticky_id: &str, c
     }
     persist_and_broadcast_stickies(app, state);
     if let Ok(id) = sticky_id.parse::<u64>() {
-        if let Some(window) = app.get_webview_window(&format!("sticky-{}", id)) {
-            let _ = window.emit("message", json!({ "type": "changebg", "value": color }));
-        }
+        emit_message_to_window(
+            app,
+            &format!("sticky-{}", id),
+            json!({ "type": "changebg", "value": color }),
+        );
     }
 }
 

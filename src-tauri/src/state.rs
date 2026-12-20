@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
 
 pub const MCP_PORT: u16 = 7243;
 
@@ -249,6 +249,10 @@ pub fn emit_message(app: &AppHandle, payload: Value) {
     let _ = app.emit("message", payload);
 }
 
+pub fn emit_message_to_window(app: &AppHandle, label: &str, payload: Value) {
+    let _ = app.emit_to(EventTarget::webview_window(label), "message", payload);
+}
+
 pub fn notify_data_changed(app: &AppHandle, name: &str) {
     emit_message(app, json!({ "type": "userDataChanged", "value": name }));
 }
@@ -276,8 +280,9 @@ pub fn stickies_array(state: &AppState) -> Vec<Value> {
 }
 
 pub fn broadcast_stickies(app: &AppHandle, state: &AppState) {
-    emit_message(
+    emit_message_to_window(
         app,
+        "main",
         json!({
             "type": "stickesConfigChange",
             "value": stickies_array(state),
@@ -504,15 +509,14 @@ pub fn update_sticky_content(
         }
     }
     persist_and_broadcast_stickies(app, state);
-    if let Some(window) = app.get_webview_window(&format!("sticky-{}", id)) {
-        let _ = window.emit(
-            "message",
-            json!({
-                "type": "stickyContentChanged",
-                "value": { "id": id.to_string(), "content": final_content },
-            }),
-        );
-    }
+    emit_message_to_window(
+        app,
+        &format!("sticky-{}", id),
+        json!({
+            "type": "stickyContentChanged",
+            "value": { "id": id.to_string(), "content": final_content },
+        }),
+    );
     true
 }
 

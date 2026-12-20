@@ -1,5 +1,6 @@
 use crate::state::{
-    self, add_timer, emit_message, mcp_status, remove_timer, write_json_file, AppState, TimerItem,
+    self, add_timer, emit_message, emit_message_to_window, mcp_status, remove_timer,
+    write_json_file, AppState, TimerItem,
 };
 use crate::windows;
 use base64::Engine as _;
@@ -9,7 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 // ---------- 基础 ----------
@@ -199,9 +200,10 @@ pub fn resize_sticky_for_file_mode(window: WebviewWindow, is_file_mode: bool) {
 // ---------- 便签 ----------
 
 #[tauri::command]
-pub fn get_stickies_config(window: WebviewWindow, state: State<'_, AppState>) {
-    let _ = window.emit(
-        "message",
+pub fn get_stickies_config(app: AppHandle, state: State<'_, AppState>) {
+    emit_message_to_window(
+        &app,
+        "main",
         json!({
             "type": "stickesConfigChange",
             "value": state::stickies_array(&state),
@@ -276,8 +278,9 @@ pub fn set_sticky_title(
     val: String,
 ) {
     if let Some((created_at, updated_at)) = windows::apply_title(&app, &state, &key, &val) {
-        let _ = window.emit(
-            "message",
+        emit_message_to_window(
+            &app,
+            window.label(),
             json!({
                 "type": "stickyMetaChange",
                 "value": { "createdAt": created_at, "updatedAt": updated_at },
