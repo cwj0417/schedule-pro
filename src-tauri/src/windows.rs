@@ -1,0 +1,890 @@
+use crate::state::{
+    broadcast_stickies, delete_sticky_config_and_file, emit_message, ensure_id_in_stickies_config,
+    first_line_title, persist_and_broadcast_stickies, read_json_file, to_top, AppState,
+};
+use serde_json::json;
+use std::fs;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+const STICKY_MIN_WIDTH: f64 = 400.0;
+const STICKY_MIN_HEIGHT: f64 = 360.0;
+const TIMER_WIDGET_SIZE: f64 = 168.0;
+
+pub fn create_main_window(app: &AppHandle, initial_route: Option<&str>) -> tauri::Result<WebviewWindow> {
+    if let Some(window) = app.get_webview_window("main") {
+        return Ok(window);
+    }
+    let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("schedule-pro")
+        .inner_size(970.0, 552.0)
+        .min_inner_size(970.0, 552.0)
+        .decorations(false)
+        .visible(false);
+    if let Some(route) = initial_route {
+        let route_literal = serde_json::to_string(route).unwrap_or_else(|_| "\"#/home\"".to_string());
+        builder = builder.initialization_script(format!(
+            "window.__INITIAL_ROUTE__ = {};",
+            route_literal
+        ));
+    }
+    builder.build()
+}
+
+pub fn focus_or_create_main(app: &AppHandle, route: &str) {
+    if let Some(window) = app.get_webview_window("main") {
+        let route_literal = serde_json::to_string(route).unwrap_or_else(|_| "\"#/home\"".to_string());
+        let script = format!(
+            "if (location.hash !== {0}) {{ location.hash = {0}; }}",
+            route_literal
+        );
+        let _ = window.eval(&script);
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else if let Ok(window) = create_main_window(app, Some(route)) {
+        let _ = window.set_focus();
+    }
+}
+
+pub fn create_settings_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        let _ = window.emit("message", json!({ "type": "reloadFileModeSettings" }));
+        return;
+    }
+    let result = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html".into()))
+        .title("settings")
+        .inner_size(700.0, 650.0)
+        .decorations(false)
+        .visible(false)
+        .build();
+    if let Err(error) = result {
+        eprintln!("[window] create settings failed: {}", error);
+    }
+}
+
+pub fn create_timer_widget(app: &AppHandle) {
+    if app.get_webview_window("timer-widget").is_some() {
+        return;
+    }
+    let (x, y) = match app.primary_monitor() {
+        Ok(Some(monitor)) => {
+            let scale = monitor.scale_factor();
+            let work = monitor.work_area();
+            let logical_x = work.position.x as f64 / scale;
+            let logical_y = work.position.y as f64 / scale;
+            let logical_w = work.size.width as f64 / scale;
+            (
+                logical_x + logical_w - TIMER_WIDGET_SIZE - 24.0,
+                logical_y + 24.0,
+            )
+        }
+        _ => (100.0, 100.0),
+    };
+    // 透明无边框置顶小球: visible(true) + focused(false) 走 orderFront, 不会抢走当前应用焦点
+    let result = WebviewWindowBuilder::new(app, "timer-widget", WebviewUrl::App("index.html".into()))
+        .title("schedule-pro")
+        .inner_size(TIMER_WIDGET_SIZE, TIMER_WIDGET_SIZE)
+        .position(x, y)
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .shadow(false)
+        .focused(false)
+        .visible(true)
+        .visible_on_all_workspaces(true)
+        .build();
+    match result {
+        Ok(window) => {
+            let _ = window.set_always_on_top(true);
+            let _ = window.set_visible_on_all_workspaces(true);
+        }
+        Err(error) => {
+            eprintln!("[window] create timer widget failed: {}", error);
+        }
+    }
+}
+
+pub fn close_timer_widget(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("timer-widget") {
+        let _ = window.close();
+    }
+}
+
+pub fn open_settings_window(app: &AppHandle) {
+    create_settings_window(app);
+}
+
+// ---------- 便签窗口 ----------
+
+pub fn create_sticky_new(app: &AppHandle, state: &AppState) {
+    let id = crate::state::now_ms();
+    ensure_id_in_stickies_config(state, id);
+    persist_and_broadcast_stickies(app, state);
+    create_sticky_window(app, state, id);
+}
+
+pub fn open_sticky(app: &AppHandle, state: &AppState, id: u64) {
+    let label = format!("sticky-{}", id);
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    ensure_id_in_stickies_config(state, id);
+    let changed = {
+        let mut map = state.stickies.lock().unwrap();
+        if let Some(conf) = map.get_mut(&id.to_string()) {
+            if conf.get("expended").and_then(|v| v.as_bool()) != Some(true) {
+                conf["expended"] = json!(true);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    };
+    if changed {
+        persist_and_broadcast_stickies(app, state);
+    }
+    create_sticky_window(app, state, id);
+}
+
+pub fn create_sticky_window(app: &AppHandle, state: &AppState, id: u64) {
+    let label = format!("sticky-{}", id);
+    if app.get_webview_window(&label).is_some() {
+        return;
+    }
+    let changed = ensure_id_in_stickies_config(state, id);
+    if changed {
+        broadcast_stickies(app, state);
+    }
+    let (width, height, x, y, expanded) = {
+        let map = state.stickies.lock().unwrap();
+        let Some(conf) = map.get(&id.to_string()) else {
+            return;
+        };
+        let width = conf
+            .get("width")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(STICKY_MIN_WIDTH)
+            .max(STICKY_MIN_WIDTH);
+        let height = conf
+            .get("height")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(STICKY_MIN_HEIGHT)
+            .max(STICKY_MIN_HEIGHT);
+        let x = conf.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let y = conf.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let expanded = conf.get("expended").and_then(|v| v.as_bool()).unwrap_or(true);
+        (width, height, x, y, expanded)
+    };
+    if !expanded {
+        return;
+    }
+
+    let result = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+        .title("schedule-pro")
+        .inner_size(width, height)
+        .position(x, y)
+        .min_inner_size(STICKY_MIN_WIDTH, STICKY_MIN_HEIGHT)
+        .decorations(false)
+        .visible(false)
+        .build();
+    let window = match result {
+        Ok(window) => window,
+        Err(error) => {
+            eprintln!("[window] create sticky {} failed: {}", id, error);
+            return;
+        }
+    };
+
+    let app_handle = app.clone();
+    window.on_window_event(move |event| {
+        match event {
+            WindowEvent::Moved(position) => {
+                if let Some(win) = app_handle.get_webview_window(&label) {
+                    if let Ok(scale) = win.scale_factor() {
+                        let state = app_handle.state::<AppState>();
+                        {
+                            let mut map = state.stickies.lock().unwrap();
+                            if let Some(conf) = map.get_mut(&id.to_string()) {
+                                conf["x"] = json!(position.x as f64 / scale);
+                                conf["y"] = json!(position.y as f64 / scale);
+                            }
+                        }
+                        schedule_sticky_persist(&app_handle, id);
+                    }
+                }
+            }
+            WindowEvent::Resized(size) => {
+                if let Some(win) = app_handle.get_webview_window(&label) {
+                    if let Ok(scale) = win.scale_factor() {
+                        let state = app_handle.state::<AppState>();
+                        {
+                            let mut map = state.stickies.lock().unwrap();
+                            if let Some(conf) = map.get_mut(&id.to_string()) {
+                                conf["width"] = json!(size.width as f64 / scale);
+                                conf["height"] = json!(size.height as f64 / scale);
+                            }
+                        }
+                        schedule_sticky_persist(&app_handle, id);
+                    }
+                }
+            }
+            WindowEvent::Focused(focused) => {
+                let value = if *focused { json!(id) } else { serde_json::Value::Null };
+                emit_message(&app_handle, json!({ "type": "activesticky", "value": value }));
+            }
+            WindowEvent::Destroyed => {
+                let state = app_handle.state::<AppState>();
+                if state.is_quitting.load(Ordering::SeqCst) {
+                    return;
+                }
+                let handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    handle_sticky_destroyed(&handle, id);
+                });
+            }
+            _ => {}
+        }
+    });
+}
+
+fn schedule_sticky_persist(app: &AppHandle, id: u64) {
+    let state = app.state::<AppState>();
+    let key = id.to_string();
+    let generation = {
+        let mut gens = state.sticky_gen.lock().unwrap();
+        let entry = gens.entry(key.clone()).or_insert(0);
+        *entry += 1;
+        *entry
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        let state = handle.state::<AppState>();
+        let current = state
+            .sticky_gen
+            .lock()
+            .unwrap()
+            .get(&key)
+            .copied()
+            .unwrap_or(0);
+        if current != generation {
+            return;
+        }
+        if let Some(win) = handle.get_webview_window(&format!("sticky-{}", id)) {
+            if let Ok(scale) = win.scale_factor() {
+                if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
+                    let mut map = state.stickies.lock().unwrap();
+                    if let Some(conf) = map.get_mut(&key) {
+                        conf["x"] = json!(pos.x as f64 / scale);
+                        conf["y"] = json!(pos.y as f64 / scale);
+                        conf["width"] = json!(size.width as f64 / scale);
+                        conf["height"] = json!(size.height as f64 / scale);
+                    }
+                }
+            }
+        }
+        persist_and_broadcast_stickies(&handle, &state);
+    });
+}
+
+fn handle_sticky_destroyed(app: &AppHandle, id: u64) {
+    let state = app.state::<AppState>();
+    if state.is_quitting.load(Ordering::SeqCst) {
+        return;
+    }
+    let key = id.to_string();
+    state
+        .simple_fullscreen
+        .lock()
+        .unwrap()
+        .remove(&format!("sticky-{}", id));
+    let mut map = state.stickies.lock().unwrap();
+    let Some(conf) = map.get_mut(&key) else {
+        return;
+    };
+    let title = conf
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if !title.is_empty() {
+        conf["expended"] = json!(false);
+        drop(map);
+        persist_and_broadcast_stickies(app, &state);
+        emit_message(app, json!({ "type": "activesticky", "value": null }));
+    } else {
+        map.remove(&key);
+        drop(map);
+        persist_and_broadcast_stickies(app, &state);
+        let _ = fs::remove_file(state.appdata_dir.join(format!("sticky{}.json", id)));
+        emit_message(app, json!({ "type": "activesticky", "value": null }));
+    }
+}
+
+pub fn remove_sticky(app: &AppHandle, state: &AppState, id: u64) {
+    let label = format!("sticky-{}", id);
+    if let Some(window) = app.get_webview_window(&label) {
+        // 清空标题后关闭, 让关闭事件走"无标题便签"清理分支
+        {
+            let mut map = state.stickies.lock().unwrap();
+            if let Some(conf) = map.get_mut(&id.to_string()) {
+                conf["title"] = json!("");
+            }
+        }
+        state.save_stickies();
+        let _ = window.close();
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let state = handle.state::<AppState>();
+            let exists = state.stickies.lock().unwrap().contains_key(&id.to_string());
+            if exists {
+                delete_sticky_config_and_file(&handle, &state, id);
+            }
+        });
+    } else {
+        delete_sticky_config_and_file(app, state, id);
+    }
+}
+
+pub fn delete_sticky_by_id(app: &AppHandle, state: &AppState, id: u64) -> bool {
+    let exists = state.stickies.lock().unwrap().contains_key(&id.to_string());
+    if !exists {
+        return false;
+    }
+    remove_sticky(app, state, id);
+    true
+}
+
+pub fn open_stickies(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Ok(entries) = fs::read_dir(&state.appdata_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Some(rest) = name.strip_prefix("sticky") {
+            if let Some(id_part) = rest.strip_suffix(".json") {
+                if id_part.len() == 13 && id_part.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(id) = id_part.parse::<u64>() {
+                        create_sticky_window(app, &state, id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn switch_to_sticky(app: &AppHandle, next: bool) {
+    let state = app.state::<AppState>();
+    let keys: Vec<u64> = {
+        let items = crate::state::stickies_array(&state);
+        items
+            .iter()
+            .filter_map(|item| {
+                let id_str = item.get("id").and_then(|v| v.as_str())?;
+                let id = id_str.parse::<u64>().ok()?;
+                if app.get_webview_window(&format!("sticky-{}", id)).is_some() {
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    if keys.is_empty() {
+        return;
+    }
+    let focused_index = keys.iter().position(|id| {
+        app.get_webview_window(&format!("sticky-{}", id))
+            .map(|win| win.is_focused().unwrap_or(false))
+            .unwrap_or(false)
+    });
+    let index = match focused_index {
+        None => {
+            if next {
+                0
+            } else {
+                keys.len() - 1
+            }
+        }
+        Some(current) => {
+            if next {
+                (current + 1) % keys.len()
+            } else if current == 0 {
+                keys.len() - 1
+            } else {
+                current - 1
+            }
+        }
+    };
+    if let Some(window) = app.get_webview_window(&format!("sticky-{}", keys[index])) {
+        let _ = window.set_focus();
+    }
+}
+
+// 透明模式: 鼠标在顶部标题栏区域时允许交互, 其余区域鼠标穿透
+pub fn set_window_transparent(app: &AppHandle, window: &WebviewWindow, is_transparent: bool) {
+    let label = window.label().to_string();
+    let state = app.state::<AppState>();
+    let generation = {
+        let mut gens = state.transparent_gen.lock().unwrap();
+        let entry = gens.entry(label.clone()).or_insert(0);
+        *entry += 1;
+        *entry
+    };
+    if !is_transparent {
+        let _ = window.set_ignore_cursor_events(false);
+        return;
+    }
+    let handle = app.clone();
+    let win = window.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            if handle.get_webview_window(&label).is_none() {
+                break;
+            }
+            {
+                let state = handle.state::<AppState>();
+                let current = state
+                    .transparent_gen
+                    .lock()
+                    .unwrap()
+                    .get(&label)
+                    .copied()
+                    .unwrap_or(0);
+                if current != generation {
+                    break;
+                }
+            }
+            let in_title_bar = match (
+                win.cursor_position(),
+                win.outer_position(),
+                win.outer_size(),
+                win.scale_factor(),
+            ) {
+                (Ok(cursor), Ok(position), Ok(size), Ok(scale)) => {
+                    let relative_x = (cursor.x - position.x as f64) / scale;
+                    let relative_y = (cursor.y - position.y as f64) / scale;
+                    let width = size.width as f64 / scale;
+                    relative_x >= 0.0 && relative_x <= width && relative_y >= 0.0 && relative_y <= 44.0
+                }
+                _ => false,
+            };
+            let _ = win.set_ignore_cursor_events(!in_title_bar);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+    });
+}
+
+// ---------- 菜单 ----------
+
+pub fn setup_menu(app: &AppHandle) -> tauri::Result<()> {
+    let settings_item = MenuItem::with_id(app, "settings", "settings", true, Some("CmdOrCtrl+,"))?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出 schedule-pro", true, Some("CmdOrCtrl+Q"))?;
+    let about_item = PredefinedMenuItem::about(app, Some("关于 schedule-pro"), None)?;
+    let services_item = PredefinedMenuItem::services(app, Some("服务"))?;
+    let hide_item = PredefinedMenuItem::hide(app, Some("隐藏 schedule-pro"))?;
+    let hide_others_item = PredefinedMenuItem::hide_others(app, Some("隐藏其他"))?;
+    let show_all_item = PredefinedMenuItem::show_all(app, Some("显示全部"))?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let separator2 = PredefinedMenuItem::separator(app)?;
+    let separator3 = PredefinedMenuItem::separator(app)?;
+    let separator4 = PredefinedMenuItem::separator(app)?;
+
+    let app_menu = Submenu::with_items(
+        app,
+        "schedule-pro",
+        true,
+        &[
+            &about_item,
+            &separator,
+            &settings_item,
+            &separator2,
+            &services_item,
+            &separator3,
+            &hide_item,
+            &hide_others_item,
+            &show_all_item,
+            &separator4,
+            &quit_item,
+        ],
+    )?;
+
+    let prev_sticky = MenuItem::with_id(
+        app,
+        "prev_sticky",
+        "find prev active sticky",
+        true,
+        Some("CmdOrCtrl+["),
+    )?;
+    let next_sticky = MenuItem::with_id(
+        app,
+        "next_sticky",
+        "find next active sticky",
+        true,
+        Some("CmdOrCtrl+]"),
+    )?;
+    let new_sticky = MenuItem::with_id(
+        app,
+        "new_sticky",
+        "create stickies",
+        true,
+        Some("CmdOrCtrl+N"),
+    )?;
+    let home_item = MenuItem::with_id(
+        app,
+        "home",
+        "goto homepage",
+        true,
+        Some("CmdOrCtrl+Shift+H"),
+    )?;
+    let check_update = MenuItem::with_id(app, "check_update", "check for updates", true, None::<&str>)?;
+    let devtools_item = MenuItem::with_id(
+        app,
+        "devtools",
+        "toggleDevTools",
+        true,
+        Some("CmdOrCtrl+Alt+I"),
+    )?;
+    let close_item = PredefinedMenuItem::close_window(app, Some("close"))?;
+    let sep_file1 = PredefinedMenuItem::separator(app)?;
+    let sep_file2 = PredefinedMenuItem::separator(app)?;
+
+    let file_menu = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &prev_sticky,
+            &next_sticky,
+            &new_sticky,
+            &devtools_item,
+            &close_item,
+            &sep_file1,
+            &check_update,
+            &sep_file2,
+            &home_item,
+        ],
+    )?;
+
+    let undo = PredefinedMenuItem::undo(app, Some("撤销"))?;
+    let redo = PredefinedMenuItem::redo(app, Some("重做"))?;
+    let sep_edit1 = PredefinedMenuItem::separator(app)?;
+    let cut = PredefinedMenuItem::cut(app, Some("剪切"))?;
+    let copy = PredefinedMenuItem::copy(app, Some("拷贝"))?;
+    let paste = PredefinedMenuItem::paste(app, Some("粘贴"))?;
+    let select_all = PredefinedMenuItem::select_all(app, Some("全选"))?;
+    let edit_menu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[&undo, &redo, &sep_edit1, &cut, &copy, &paste, &select_all],
+    )?;
+
+    let minimize = PredefinedMenuItem::minimize(app, Some("最小化"))?;
+    let maximize = PredefinedMenuItem::maximize(app, Some("缩放"))?;
+    let fullscreen = PredefinedMenuItem::fullscreen(app, Some("切换全屏"))?;
+    let window_menu =
+        Submenu::with_items(app, "Window", true, &[&minimize, &maximize, &fullscreen])?;
+
+    let menu = Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &window_menu])?;
+    app.set_menu(menu)?;
+
+    app.on_menu_event(move |app_handle, event| match event.id().as_ref() {
+        "settings" => create_settings_window(app_handle),
+        "quit" => {
+            let state = app_handle.state::<AppState>();
+            state.is_quitting.store(true, Ordering::SeqCst);
+            app_handle.exit(0);
+        }
+        "prev_sticky" => switch_to_sticky(app_handle, false),
+        "next_sticky" => switch_to_sticky(app_handle, true),
+        "new_sticky" => {
+            let state = app_handle.state::<AppState>();
+            create_sticky_new(app_handle, &state);
+        }
+        "home" => focus_or_create_main(app_handle, "#/home"),
+        "check_update" => crate::updater::check_for_update(app_handle.clone()),
+        "devtools" => {
+            if let Some(window) = app_handle.get_webview_window("main") {
+                window.open_devtools();
+            }
+        }
+        "close_timer_widget" => close_timer_widget(app_handle),
+        _ => {}
+    });
+    Ok(())
+}
+
+// ---------- 全局快捷键 ----------
+
+const SHORTCUT_DEFAULTS: [(&str, [&str; 3]); 5] = [
+    ("timer", ["metaKey", "shiftKey", "i"]),
+    ("schedule", ["metaKey", "shiftKey", "j"]),
+    ("inspiration", ["metaKey", "shiftKey", "l"]),
+    ("stickiesList", ["metaKey", "shiftKey", "k"]),
+    ("main", ["metaKey", "shiftKey", "h"]),
+];
+
+pub fn keys_to_accelerator(keys: &[String]) -> Option<String> {
+    let mut modifiers: Vec<&str> = Vec::new();
+    let mut main_key: Option<String> = None;
+    for key in keys {
+        match key.as_str() {
+            "metaKey" => modifiers.push("Command"),
+            "ctrlKey" => modifiers.push("Control"),
+            "altKey" => modifiers.push("Alt"),
+            "shiftKey" => modifiers.push("Shift"),
+            "" => {}
+            other => main_key = Some(other.to_uppercase()),
+        }
+    }
+    let main_key = main_key?;
+    if modifiers.is_empty() {
+        Some(main_key)
+    } else {
+        Some(format!("{}+{}", modifiers.join("+"), main_key))
+    }
+}
+
+pub fn register_shortcut(app: &AppHandle, keys: &[String], window_name: &str) {
+    let Some(accelerator) = keys_to_accelerator(keys) else {
+        return;
+    };
+    let handle = app.clone();
+    let target = window_name.to_string();
+    let result = app
+        .global_shortcut()
+        .on_shortcut(accelerator.as_str(), move |_app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                handle_shortcut(&handle, &target);
+            }
+        });
+    if let Err(error) = result {
+        eprintln!("[shortcut] register failed {} -> {}: {}", accelerator, window_name, error);
+    }
+}
+
+pub fn unregister_shortcut(app: &AppHandle, keys: &[String]) {
+    if keys.is_empty() {
+        return;
+    }
+    if let Some(accelerator) = keys_to_accelerator(keys) {
+        let _ = app.global_shortcut().unregister(accelerator.as_str());
+    }
+}
+
+pub fn register_initial_shortcuts(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let shortcuts = read_json_file(&state.data_file("shortcuts"), json!({}));
+    for (name, defaults) in SHORTCUT_DEFAULTS {
+        let keys: Vec<String> = shortcuts
+            .get(name)
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                    .collect::<Vec<String>>()
+            })
+            .filter(|keys| !keys.is_empty())
+            .unwrap_or_else(|| defaults.iter().map(|s| s.to_string()).collect());
+        register_shortcut(app, &keys, name);
+    }
+}
+
+pub fn handle_shortcut(app: &AppHandle, window_name: &str) {
+    match window_name {
+        "main" => {
+            let mut sticky_windows: Vec<WebviewWindow> = app
+                .webview_windows()
+                .into_iter()
+                .filter(|(label, _)| label.starts_with("sticky-"))
+                .map(|(_, window)| window)
+                .collect();
+            sticky_windows.sort_by_key(|window| window.label().to_string());
+            for window in sticky_windows {
+                let _ = window.set_focus();
+            }
+            focus_or_create_main(app, "#/home");
+        }
+        "timer" => focus_or_create_main(app, "#/timer"),
+        "schedule" => focus_or_create_main(app, "#/schedule"),
+        "inspiration" => focus_or_create_main(app, "#/inspiration"),
+        "stickiesList" => focus_or_create_main(app, "#/stickies-list"),
+        _ => {}
+    }
+}
+
+pub fn show_current_window(window: &WebviewWindow) {
+    if window.label() == "timer-widget" {
+        // 小球窗口创建时即显示且不抢焦点, 这里不再调用 show 以免激活应用
+        return;
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+pub fn apply_title(app: &AppHandle, state: &AppState, key: &str, val: &str) -> Option<(i64, i64)> {
+    let mut map = state.stickies.lock().unwrap();
+    let conf = map.get_mut(key)?;
+    let title = if val.starts_with("[file]") {
+        val.to_string()
+    } else {
+        first_line_title(val)
+    };
+    let now = crate::state::now_ms() as i64;
+    conf["title"] = json!(title);
+    conf["updatedAt"] = json!(now);
+    let created = conf
+        .get("createdAt")
+        .and_then(|v| v.as_i64())
+        .unwrap_or_else(|| key.parse::<i64>().unwrap_or(now));
+    drop(map);
+    persist_and_broadcast_stickies(app, state);
+    Some((created, now))
+}
+
+pub fn sticky_meta(state: &AppState, id: &str) -> Option<serde_json::Value> {
+    let map = state.stickies.lock().unwrap();
+    let conf = map.get(id)?;
+    let created = conf
+        .get("createdAt")
+        .and_then(|v| v.as_i64())
+        .unwrap_or_else(|| id.parse::<i64>().unwrap_or(0));
+    let updated = conf
+        .get("updatedAt")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(created);
+    Some(json!({
+        "createdAt": created,
+        "updatedAt": updated,
+        "fromMcp": conf.get("fromMcp").and_then(|v| v.as_bool()).unwrap_or(false),
+        "backgroundColor": conf.get("backgroundColor").cloned().unwrap_or(json!("9")),
+    }))
+}
+
+pub fn sticky_content_list(app: &AppHandle, state: &AppState) -> Vec<serde_json::Value> {
+    let _ = app;
+    let items = crate::state::stickies_array(state);
+    items
+        .into_iter()
+        .map(|item| {
+            let id_str = item.get("id").and_then(|v| v.as_str()).unwrap_or("0").to_string();
+            let id = id_str.parse::<u64>().unwrap_or(0);
+            let created = item
+                .get("createdAt")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(id as i64);
+            let updated = item
+                .get("updatedAt")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(created);
+            json!({
+                "id": id,
+                "title": item.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                "content": crate::state::read_sticky_content(state, id).unwrap_or_default(),
+                "backgroundColor": item.get("backgroundColor").cloned().unwrap_or(json!("9")),
+                "order": item.get("order").cloned().unwrap_or(json!(0)),
+                "expended": item.get("expended").and_then(|v| v.as_bool()).unwrap_or(false),
+                "createdAt": created,
+                "updatedAt": updated,
+                "fromMcp": item.get("fromMcp").and_then(|v| v.as_bool()).unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+pub fn ensure_file_path_in_settings(state: &AppState, file_path: &str) -> bool {
+    {
+        let mut settings = state.file_mode.lock().unwrap();
+        if !settings.is_object() {
+            *settings = json!({ "paths": {} });
+        }
+        let paths = settings
+            .as_object_mut()
+            .unwrap()
+            .entry("paths")
+            .or_insert_with(|| json!({}));
+        if let Some(obj) = paths.as_object_mut() {
+            if !obj.contains_key(file_path) {
+                obj.insert(file_path.to_string(), json!([]));
+            }
+        }
+    }
+    state.save_file_mode();
+    true
+}
+
+pub fn file_mode_paths(state: &AppState) -> serde_json::Value {
+    let settings = state.file_mode.lock().unwrap();
+    settings.get("paths").cloned().unwrap_or_else(|| json!({}))
+}
+
+pub fn set_file_mode_paths(state: &AppState, paths: serde_json::Value) {
+    {
+        let mut settings = state.file_mode.lock().unwrap();
+        *settings = json!({ "paths": paths });
+    }
+    state.save_file_mode();
+}
+
+pub fn change_sticky_color(app: &AppHandle, state: &AppState, sticky_id: &str, color: &str) {
+    {
+        let mut map = state.stickies.lock().unwrap();
+        if let Some(conf) = map.get_mut(sticky_id) {
+            conf["backgroundColor"] = json!(color);
+        }
+    }
+    persist_and_broadcast_stickies(app, state);
+    if let Ok(id) = sticky_id.parse::<u64>() {
+        if let Some(window) = app.get_webview_window(&format!("sticky-{}", id)) {
+            let _ = window.emit("message", json!({ "type": "changebg", "value": color }));
+        }
+    }
+}
+
+pub fn to_top_and_broadcast(app: &AppHandle, state: &AppState, id: u64) {
+    if to_top(state, id) {
+        broadcast_stickies(app, state);
+    }
+}
+
+pub fn resize_sticky_for_file_mode(window: &WebviewWindow, is_file_mode: bool) {
+    let Ok(scale) = window.scale_factor() else {
+        return;
+    };
+    let Ok(size) = window.inner_size() else {
+        return;
+    };
+    let width = size.width as f64 / scale;
+    let height = size.height as f64 / scale;
+    if is_file_mode {
+        if width < 700.0 {
+            let _ = window.set_size(tauri::LogicalSize::new(700.0, height.max(500.0)));
+        }
+    } else if width > STICKY_MIN_WIDTH {
+        let _ = window.set_size(tauri::LogicalSize::new(STICKY_MIN_WIDTH, STICKY_MIN_HEIGHT));
+    }
+}
+
+

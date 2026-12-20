@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "schedule-pro",
+  "version": "1.25.0",
+  "identifier": "com.cwj.schedule-pro",
+  "build": {
+    "beforeDevCommand": "node scripts/run-dev.js",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "node scripts/run-build.js",
+    "frontendDist": "../dist/renderer"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../dist/mcp-apps/": "mcp-apps/"
+    },
+    "category": "Productivity",
+    "copyright": "chenwj",
+    "shortDescription": "manage schedule for daily production",
+    "macOS": {
+      "minimumSystemVersion": "10.15",
+      "signingIdentity": "-",
+      "dmg": {
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 130,
+          "y": 150
+        },
+        "applicationFolderPosition": {
+          "x": 410,
+          "y": 150
+        }
+      }
+    }
+  }
+}
