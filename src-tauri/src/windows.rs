@@ -86,6 +86,93 @@ fn set_window_opacity(window: &WebviewWindow, opacity: f64) {
 #[cfg(not(target_os = "macos"))]
 fn set_window_opacity(_window: &WebviewWindow, _opacity: f64) {}
 
+// 倒计时小球: 加入所有桌面空间 + 可显示在其他应用的全屏空间之上, 且自身不进入全屏
+#[cfg(target_os = "macos")]
+fn configure_timer_widget_window(window: &WebviewWindow) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    let ns_window = ns_window as *mut AnyObject;
+    unsafe {
+        let current: usize = msg_send![ns_window, collectionBehavior];
+        // NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary
+        let next = current | 1 | (1 << 8);
+        let _: () = msg_send![ns_window, setCollectionBehavior: next];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn configure_timer_widget_window(_window: &WebviewWindow) {}
+
+// 防止 macOS App Nap 在应用失焦时压制倒计时 tick 与通知
+#[cfg(target_os = "macos")]
+pub fn disable_app_nap() {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    unsafe {
+        let Some(info_class) = AnyClass::get(c"NSProcessInfo") else {
+            return;
+        };
+        let Some(str_class) = AnyClass::get(c"NSString") else {
+            return;
+        };
+        let info: *mut AnyObject = msg_send![info_class, processInfo];
+        if info.is_null() {
+            return;
+        }
+        let reason: *mut AnyObject =
+            msg_send![str_class, stringWithUTF8String: c"schedule-pro timers".as_ptr()];
+        if reason.is_null() {
+            return;
+        }
+        // NSActivityUserInitiatedAllowingIdleSystemSleep
+        let activity: *mut AnyObject =
+            msg_send![info, beginActivityWithOptions: 0x00FF_FFFFu64, reason: reason];
+        if !activity.is_null() {
+            // 故意保留到进程退出: 应用生命周期内维持防 App Nap 状态
+            let _: *mut AnyObject = msg_send![activity, retain];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn disable_app_nap() {}
+
+// 原生全局光标坐标(逻辑点, 左上角原点), 避免多显示器混合 DPI 下 Tao 坐标换算偏差
+#[cfg(target_os = "macos")]
+fn cursor_position_logical() -> Option<(f64, f64)> {
+    #[repr(C)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventCreate(source: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn CGEventGetLocation(event: *mut std::ffi::c_void) -> CGPoint;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(cf: *const std::ffi::c_void);
+    }
+    unsafe {
+        let event = CGEventCreate(std::ptr::null());
+        if event.is_null() {
+            return None;
+        }
+        let point = CGEventGetLocation(event);
+        CFRelease(event as *const std::ffi::c_void);
+        Some((point.x, point.y))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn cursor_position_logical() -> Option<(f64, f64)> {
+    None
+}
+
 pub fn create_main_window(app: &AppHandle, initial_route: Option<&str>) -> tauri::Result<WebviewWindow> {
     if let Some(window) = app.get_webview_window("main") {
         return Ok(window);
@@ -124,20 +211,37 @@ pub fn focus_or_create_main(app: &AppHandle, route: &str) {
     }
 }
 
+// 点击 Dock 图标时尽量保持主窗口原有页面, 仅重新创建已关闭的主窗口
+pub fn focus_or_create_main_preserve_route(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else if let Ok(window) = create_main_window(app, Some("#/home")) {
+        let _ = window.set_focus();
+    }
+}
+
 pub fn create_settings_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("settings") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
-        emit_message_to_window(app, "settings", json!({ "type": "reloadFileModeSettings" }));
         return;
     }
-    let result = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html".into()))
-        .title("settings")
-        .inner_size(700.0, 650.0)
-        .decorations(false)
-        .visible(false)
-        .build();
+    let result = (|| -> tauri::Result<WebviewWindow> {
+        let mut builder =
+            WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html".into()))
+                .title("settings")
+                .inner_size(700.0, 650.0)
+                .decorations(false)
+                .visible(false);
+        // 与原 Electron 版一致: 作为主窗口的子窗口, 保持层级并随主窗口关闭
+        if let Some(main) = app.get_webview_window("main") {
+            builder = builder.parent(&main)?;
+        }
+        builder.build()
+    })();
     match result {
         Ok(window) => apply_rounded_corners(&window),
         Err(error) => eprintln!("[window] create settings failed: {}", error),
@@ -183,6 +287,7 @@ pub fn create_timer_widget(app: &AppHandle) {
         Ok(window) => {
             let _ = window.set_always_on_top(true);
             let _ = window.set_visible_on_all_workspaces(true);
+            configure_timer_widget_window(&window);
         }
         Err(error) => {
             eprintln!("[window] create timer widget failed: {}", error);
@@ -197,6 +302,14 @@ pub fn close_timer_widget(app: &AppHandle) {
 }
 
 pub fn open_settings_window(app: &AppHandle) {
+    // 首页设置入口: 已打开时聚焦并通知设置页刷新文件模式区域(原 Electron openSettingsWindow 行为)
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        emit_message_to_window(app, "settings", json!({ "type": "reloadFileModeSettings" }));
+        return;
+    }
     create_settings_window(app);
 }
 
@@ -270,14 +383,17 @@ pub fn create_sticky_window(app: &AppHandle, state: &AppState, id: u64) {
         return;
     }
 
-    let result = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
         .title("schedule-pro")
         .inner_size(width, height)
         .position(x, y)
         .min_inner_size(STICKY_MIN_WIDTH, STICKY_MIN_HEIGHT)
         .decorations(false)
-        .visible(false)
-        .build();
+        .visible(false);
+    // 非 macOS 没有 NSWindow alphaValue, 用透明窗口 + 渲染层 CSS opacity 模拟
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.transparent(true);
+    let result = builder.build();
     let window = match result {
         Ok(window) => {
             apply_rounded_corners(&window);
@@ -518,7 +634,7 @@ pub fn switch_to_sticky(app: &AppHandle, next: bool) {
     }
 }
 
-// 透明模式: 鼠标在顶部标题栏区域时允许交互, 其余区域鼠标穿透
+// 透明模式: 鼠标在可交互区域(标题栏与打开的弹层)时允许交互, 其余区域鼠标穿透
 pub fn set_window_transparent(app: &AppHandle, window: &WebviewWindow, is_transparent: bool) {
     let label = window.label().to_string();
     // 用原生窗口透明度(等价 Electron 的 setOpacity), 避免 CSS opacity 叠在 WebView 白底上发灰
@@ -535,17 +651,21 @@ pub fn set_window_transparent(app: &AppHandle, window: &WebviewWindow, is_transp
         *entry
     };
     if !is_transparent {
+        state.transparent_regions.lock().unwrap().remove(&label);
         let _ = window.set_ignore_cursor_events(false);
         return;
     }
+    // 清掉上一次透明状态残留的区域, 等渲染层重新上报前先使用默认标题栏区域
+    state.transparent_regions.lock().unwrap().remove(&label);
     let handle = app.clone();
     let win = window.clone();
     tauri::async_runtime::spawn(async move {
+        let mut last_ignore: Option<bool> = None;
         loop {
             if handle.get_webview_window(&label).is_none() {
                 break;
             }
-            {
+            let regions = {
                 let state = handle.state::<AppState>();
                 let current = state
                     .transparent_gen
@@ -557,23 +677,41 @@ pub fn set_window_transparent(app: &AppHandle, window: &WebviewWindow, is_transp
                 if current != generation {
                     break;
                 }
-            }
-            let in_title_bar = match (
-                win.cursor_position(),
-                win.outer_position(),
-                win.outer_size(),
-                win.scale_factor(),
-            ) {
-                (Ok(cursor), Ok(position), Ok(size), Ok(scale)) => {
-                    let relative_x = (cursor.x - position.x as f64) / scale;
-                    let relative_y = (cursor.y - position.y as f64) / scale;
+                let current_regions = state.transparent_regions.lock().unwrap().get(&label).cloned();
+                current_regions
+            };
+            let scale = win.scale_factor().unwrap_or(1.0);
+            let cursor = cursor_position_logical().or_else(|| {
+                win.cursor_position()
+                    .ok()
+                    .map(|c| (c.x / scale, c.y / scale))
+            });
+            let interactive = match (cursor, win.inner_position(), win.inner_size()) {
+                (Some((cx, cy)), Ok(position), Ok(size)) => {
+                    let left = position.x as f64 / scale;
+                    let top = position.y as f64 / scale;
                     let width = size.width as f64 / scale;
-                    relative_x >= 0.0 && relative_x <= width && relative_y >= 0.0 && relative_y <= 44.0
+                    let rel_x = cx - left;
+                    let rel_y = cy - top;
+                    match regions.as_deref().filter(|r| !r.is_empty()) {
+                        Some(regions) => regions.iter().any(|r| {
+                            rel_x >= r[0]
+                                && rel_x <= r[0] + r[2]
+                                && rel_y >= r[1]
+                                && rel_y <= r[1] + r[3]
+                        }),
+                        // 渲染层尚未上报区域时, 至少保留顶部标题栏可交互
+                        None => rel_x >= 0.0 && rel_x <= width && rel_y >= 0.0 && rel_y <= 40.0,
+                    }
                 }
                 _ => false,
             };
-            let _ = win.set_ignore_cursor_events(!in_title_bar);
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            let should_ignore = !interactive;
+            if last_ignore != Some(should_ignore) {
+                let _ = win.set_ignore_cursor_events(should_ignore);
+                last_ignore = Some(should_ignore);
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
         }
     });
 }
@@ -708,8 +846,18 @@ pub fn setup_menu(app: &AppHandle) -> tauri::Result<()> {
         "home" => focus_or_create_main(app_handle, "#/home"),
         "check_update" => crate::updater::check_for_update(app_handle.clone()),
         "devtools" => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                window.open_devtools();
+            let focused = app_handle
+                .webview_windows()
+                .into_iter()
+                .find(|(_, window)| window.is_focused().unwrap_or(false))
+                .map(|(_, window)| window)
+                .or_else(|| app_handle.get_webview_window("main"));
+            if let Some(window) = focused {
+                if window.is_devtools_open() {
+                    window.close_devtools();
+                } else {
+                    window.open_devtools();
+                }
             }
         }
         "close_window" => {
@@ -833,7 +981,10 @@ pub fn show_current_window(window: &WebviewWindow) {
         return;
     }
     let _ = window.show();
-    let _ = window.set_focus();
+    if !window.label().starts_with("sticky-") {
+        // 便签只 show(): makeKeyAndOrderFront 不激活应用, 避免 MCP 后台创建便签时抢走其他应用焦点
+        let _ = window.set_focus();
+    }
 }
 
 pub fn apply_title(app: &AppHandle, state: &AppState, key: &str, val: &str) -> Option<(i64, i64)> {

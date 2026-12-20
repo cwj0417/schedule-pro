@@ -78,13 +78,19 @@ const useTimer = () => {
         if (!document.hidden) tick();
     };
 
+    let offMessage: (() => void) | null = null;
     onMounted(() => {
         fetchTimers();
+        // Rust 每秒主动推送 timerTick, 避免失焦时 WKWebView 节流 setInterval 导致小球停走
+        offMessage = onMessage(({ type }: any) => {
+            if (type === 'timerTick') tick();
+        });
         document.addEventListener("visibilitychange", refreshWhenVisible);
         window.addEventListener("focus", refreshWhenVisible);
     });
     onUnmounted(() => {
         stop();
+        offMessage?.();
         document.removeEventListener("visibilitychange", refreshWhenVisible);
         window.removeEventListener("focus", refreshWhenVisible);
     });

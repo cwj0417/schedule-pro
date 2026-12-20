@@ -193,6 +193,19 @@ pub fn set_transparent(app: AppHandle, window: WebviewWindow, is_transparent: bo
 }
 
 #[tauri::command]
+pub fn set_transparent_interactive_rects(
+    state: State<'_, AppState>,
+    window: WebviewWindow,
+    rects: Vec<[f64; 4]>,
+) {
+    state
+        .transparent_regions
+        .lock()
+        .unwrap()
+        .insert(window.label().to_string(), rects);
+}
+
+#[tauri::command]
 pub fn resize_sticky_for_file_mode(window: WebviewWindow, is_file_mode: bool) {
     windows::resize_sticky_for_file_mode(&window, is_file_mode);
 }

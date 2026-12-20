@@ -56,6 +56,7 @@ const invokeHandlers: Record<string, (args: any[]) => Promise<any>> = {
     readImageDataUrl: ([path]) => call('read_image_data_url', { path }),
     showCurrentWindow: () => call('show_current_window'),
     startWindowDrag: () => call('start_window_drag'),
+    setTransparentInteractiveRects: ([rects]) => call('set_transparent_interactive_rects', { rects }),
 }
 
 const sendHandlers: Record<string, (args: any[]) => Promise<any>> = {
@@ -131,6 +132,9 @@ const ensureListening = () => {
 const onMessage = (fn: MessageListener) => {
     ensureListening()
     listeners.add(fn)
+    return () => {
+        listeners.delete(fn)
+    }
 }
 
 const join = (...parts: string[]) => parts

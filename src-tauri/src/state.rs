@@ -52,6 +52,7 @@ pub struct AppState {
     pub is_quitting: AtomicBool,
     pub sticky_gen: Mutex<HashMap<String, u64>>,
     pub transparent_gen: Mutex<HashMap<String, u64>>,
+    pub transparent_regions: Mutex<HashMap<String, Vec<[f64; 4]>>>,
     pub simple_fullscreen: Mutex<HashSet<String>>,
     pub update: Mutex<UpdateState>,
 }
@@ -179,6 +180,7 @@ pub fn init_state(app: &AppHandle) -> Result<AppState, String> {
         is_quitting: AtomicBool::new(false),
         sticky_gen: Mutex::new(HashMap::new()),
         transparent_gen: Mutex::new(HashMap::new()),
+        transparent_regions: Mutex::new(HashMap::new()),
         simple_fullscreen: Mutex::new(HashSet::new()),
         update: Mutex::new(UpdateState::default()),
     })
@@ -747,9 +749,32 @@ pub fn add_timer(
     state.timers.lock().unwrap().push(item.clone());
     let app_handle = app.clone();
     let timer_id = id;
-    let wait_ms = (minutes.max(0.0) * 60000.0) as u64;
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+        // 每秒由 Rust 主动推送一次 tick, 避免 WKWebView/App Nap 在窗口失焦时节流渲染层 setInterval
+        loop {
+            let now = now_ms();
+            if now >= end {
+                break;
+            }
+            let sleep_ms = (end - now).min(1000);
+            tokio::time::sleep(std::time::Duration::from_millis(sleep_ms)).await;
+            let state = app_handle.state::<AppState>();
+            let (still_exists, is_earliest) = {
+                let timers = state.timers.lock().unwrap();
+                let exists = timers.iter().any(|t| t.id == timer_id);
+                let earliest = timers.iter().min_by_key(|t| t.end).map(|t| t.id) == Some(timer_id);
+                (exists, earliest)
+            };
+            if !still_exists {
+                return;
+            }
+            if now_ms() >= end {
+                break;
+            }
+            if is_earliest {
+                emit_message(&app_handle, json!({ "type": "timerTick" }));
+            }
+        }
         let state = app_handle.state::<AppState>();
         let still_exists = state.timers.lock().unwrap().iter().any(|t| t.id == timer_id);
         if !still_exists {

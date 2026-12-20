@@ -31,6 +31,7 @@ pub fn run() {
                 .unwrap_or(false);
             app.manage(state);
 
+            windows::disable_app_nap();
             windows::setup_menu(&handle)?;
             windows::create_main_window(&handle, None)?;
             windows::open_stickies(&handle);
@@ -85,6 +86,7 @@ pub fn run() {
             commands::toggle_fullscreen,
             commands::set_pin,
             commands::set_transparent,
+            commands::set_transparent_interactive_rects,
             commands::resize_sticky_for_file_mode,
             commands::get_stickies_config,
             commands::open_sticky,
@@ -132,12 +134,21 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| match event {
-            RunEvent::ExitRequested { .. } => {
+            RunEvent::ExitRequested { api, code, .. } => {
+                // macOS 关闭最后一个窗口时不退出应用, 与原 Electron window-all-closed 行为一致
+                if cfg!(target_os = "macos") && code.is_none() {
+                    api.prevent_exit();
+                } else {
+                    let state = app.state::<AppState>();
+                    state.is_quitting.store(true, Ordering::SeqCst);
+                }
+            }
+            RunEvent::Exit => {
                 let state = app.state::<AppState>();
                 state.is_quitting.store(true, Ordering::SeqCst);
             }
             RunEvent::Reopen { .. } => {
-                windows::focus_or_create_main(app, "#/home");
+                windows::focus_or_create_main_preserve_route(app);
             }
             _ => {}
         });

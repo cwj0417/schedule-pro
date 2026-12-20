@@ -1,6 +1,6 @@
 <template>
-  <div class="h-full relative">
-    <div class="dragable h-10 w-full flex items-center" :style="{ backgroundColor: bgColor }" @dblclick="fullscreen">
+  <div class="h-full relative" :style="{ opacity: useCssOpacity && isTransparent ? 0.7 : 1 }">
+    <div class="dragable h-10 w-full flex items-center" data-transparent-interactive :style="{ backgroundColor: bgColor }" @dblclick="fullscreen">
       <div style="backgroundColor: var(--bg-1);"
         class="w-5 h-5 ml-5 hover:w-60 rounded-xl transition-all duration-500 overflow-hidden nodragable cursor-pointer">
         <div class="w-3 h-3 rounded-lg m-1 float-left"
@@ -24,7 +24,7 @@
                 :title="filePath"
                 @click="toggleFileList"
               >{{ fileName }}</span>
-              <div v-if="showFileList" class="fixed inset-0 z-40" @click="showFileList = false" @contextmenu.prevent="showFileList = false"></div>
+              <div v-if="showFileList" class="fixed inset-0 z-40" data-transparent-interactive @click="showFileList = false" @contextmenu.prevent="showFileList = false"></div>
               <div v-if="showFileList" class="dropdown-panel file-list-panel">
                 <div class="file-list-header">
                   <input
@@ -111,7 +111,7 @@
   <Toast ref="toastRef" />
 
   <!-- 参数收集对话框 -->
-  <div v-if="paramDialog.visible" class="modal-overlay">
+  <div v-if="paramDialog.visible" class="modal-overlay" data-transparent-interactive>
     <div class="modal-dialog">
       <div class="modal-title">{{ paramDialog.opName }} - {{ paramDialog.params[paramDialog.currentIndex] }}</div>
       <input v-model="paramDialog.values[paramDialog.currentIndex]" @keydown.enter="onParamSubmit"
@@ -128,7 +128,7 @@
 </template>
 
 <script lang="ts" setup>
-import { onMounted, onUnmounted, ref, computed, nextTick, shallowRef } from "vue";
+import { onMounted, onUnmounted, ref, computed, nextTick, shallowRef, watch } from "vue";
 import { useUserData, getBg } from "../composition";
 import Toast from "../components/Toast.vue";
 import TrashSvg from "@/assets/svg/trash.svg";
@@ -144,6 +144,8 @@ const getquery = () => {
 };
 
 const { send, onMessage, invoke } = apis;
+// macOS 使用原生 NSWindow 透明度; 其他平台退化为透明窗口 + CSS opacity
+const useCssOpacity = apis.platform !== 'darwin';
 const [id, bg] = getquery();
 let bgColor = ref<string>(bg ? getBg(bg) : getBg("9"));
 let isPin = ref<boolean>(false);
@@ -185,6 +187,31 @@ const fileFilterInputRef = ref<HTMLInputElement | null>(null);
 // 参数收集对话框状态
 const paramDialog = ref<{ visible: boolean; opName: string; params: string[]; values: string[]; currentIndex: number; command: string }>({
   visible: false, opName: '', params: [], values: [], currentIndex: 0, command: ''
+});
+
+// 透明模式下把可交互区域(标题栏 + 打开的弹层)上报给 Rust, 其余区域鼠标穿透
+const updateTransparentRegions = () => {
+  if (!isTransparent.value) {
+    invoke('setTransparentInteractiveRects', []).catch(() => { });
+    return;
+  }
+  const rects: number[][] = [];
+  document.querySelectorAll('[data-transparent-interactive]').forEach((el) => {
+    const rect = (el as HTMLElement).getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      rects.push([rect.left, rect.top, rect.width, rect.height]);
+    }
+  });
+  invoke('setTransparentInteractiveRects', rects).catch(() => { });
+};
+watch([isTransparent, showFileList, () => paramDialog.value.visible], () => {
+  nextTick(updateTransparentRegions);
+});
+onMounted(() => {
+  window.addEventListener('resize', updateTransparentRegions);
+});
+onUnmounted(() => {
+  window.removeEventListener('resize', updateTransparentRegions);
 });
 
 const fileName = computed(() => {
