@@ -1,57 +1,23 @@
-const builder = require("electron-builder")
-const Platform = builder.Platform
 const { join } = require('path')
-const { remove, writeFile } = require('fs-extra')
+const { rmSync } = require('fs')
 const { rendererBuild } = require('./renderer')
-const { mainProdBuild } = require('./main')
 const { mcpAppsBuild } = require('./mcp-apps')
 
 const projRoot = join(__dirname, '..')
 
+// Tauri 的 beforeBuildCommand: 只负责构建前端资源与 MCP 卡片,
+// 真正的 Rust 编译与打包由 tauri build 完成
 const runBuild = async () => {
+    rmSync(join(projRoot, 'dist', 'renderer'), { recursive: true, force: true })
 
-    const isLocal = process.argv[2] === 'local'
-
-    // 清理dist和built, 避免本地遗留的 node_modules 被打进包里
-    await remove(join(projRoot, 'build', 'built'))
-    await remove(join(projRoot, 'dist', 'renderer'))
-    await remove(join(projRoot, 'dist', 'main'))
-    await remove(join(projRoot, 'dist', 'node_modules'))
-
-    // vite(rollup)打包renderer进程
+    // vite(rollup)打包 renderer 进程
     await rendererBuild()
 
-    // vite打包MCP Apps卡片, 输出单文件HTML到dist/mcp-apps
+    // vite 打包 MCP Apps 卡片, 输出单文件 HTML 到 dist/mcp-apps
     await mcpAppsBuild()
-
-    // esbuild打包main进程
-    await mainProdBuild()
-
-    // 写入package.json
-    const packageJson = require(join(projRoot, 'package.json'))
-    writeFile(join(projRoot, 'dist', 'package.json'), JSON.stringify(packageJson))
-
-    const config = require(join(projRoot, 'build', 'config.js'))
-
-    if (isLocal) {
-        config.mac.target = [{
-            target: 'dir',
-            arch: ['arm64']
-        }]
-    }
-
-    // build electron
-    builder.build({
-        targets: Platform.MAC.createTarget(),
-        config,
-        publish: isLocal ? 'never' : 'always',
-    })
-        .then(() => {
-            console.log('done')
-        })
-        .catch((error) => {
-            console.log('err', error);
-        })
 }
 
-runBuild()
+runBuild().catch((error) => {
+    console.error(error)
+    process.exit(1)
+})

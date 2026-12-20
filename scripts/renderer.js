@@ -6,23 +6,6 @@ const entries = readdirSync(join(__dirname, '../src/renderer')).filter(f => f.en
 
 const configFile = join(__dirname, '..', 'vite.config.mjs')
 
-const rendererDevServer = async () => {
-    // vite 6+ 只提供 ESM 入口, 需要用动态 import 加载
-    const { createServer } = await import('vite')
-    const { default: detect } = await import('detect-port')
-    const port = await detect(3000)
-    const server = await createServer({
-        configFile,
-        server: {
-            port,
-        }
-    })
-    await server.listen()
-    return {
-        port,
-    }
-}
-
 const rendererBuild = async () => {
     const { build } = await import('vite')
     await build({
@@ -39,6 +22,5 @@ const rendererBuild = async () => {
 }
 
 module.exports = {
-    rendererDevServer,
     rendererBuild,
 }

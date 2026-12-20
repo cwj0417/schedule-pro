@@ -13,5 +13,9 @@ export default {
     alias: {
       '@': join(__dirname, './src/renderer'),
     }
+  },
+  server: {
+    port: 1420,
+    strictPort: true,
   }
 }

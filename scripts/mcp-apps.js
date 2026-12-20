@@ -1,5 +1,5 @@
 const { join } = require('path')
-const { remove } = require('fs-extra')
+const { rmSync } = require('fs')
 
 const projRoot = join(__dirname, '..')
 
@@ -13,7 +13,7 @@ const mcpAppsBuild = async () => {
     const { viteSingleFile } = await import('vite-plugin-singlefile')
 
     const outDir = join(projRoot, 'dist', 'mcp-apps')
-    await remove(outDir)
+    rmSync(outDir, { recursive: true, force: true })
 
     for (const card of CARDS) {
         await build({

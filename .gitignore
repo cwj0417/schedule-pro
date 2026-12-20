@@ -3,3 +3,5 @@ dist
 build/built
 yarn-error.log
 .trae-html-share-packages
+/src-tauri/target
+/src-tauri/gen

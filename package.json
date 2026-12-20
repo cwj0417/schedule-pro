@@ -2,28 +2,22 @@
   "name": "schedule-pro",
   "version": "1.25.0",
   "description": "manage schedule for daily production",
-  "main": "main/index.js",
   "scripts": {
     "test": "echo none && exit 0",
-    "dev": "node scripts/run-dev.js",
-    "build": "node scripts/run-build.js",
-    "build:local": "node scripts/run-build.js local",
-    "build:mcp-apps": "node scripts/mcp-apps.js"
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:local": "tauri build --bundles app",
+    "build:mcp-apps": "node scripts/mcp-apps.js",
+    "tauri": "tauri"
   },
   "author": "chenwj",
   "license": "MIT",
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.3",
+    "@tauri-apps/cli": "2.13.1",
     "@vitejs/plugin-vue": "6.0.10",
     "@vue/compiler-sfc": "3.5.44",
     "autoprefixer": "10.6.1",
-    "detect-port": "2.1.0",
-    "electron": "45.0.0",
-    "electron-builder": "26.15.3",
-    "electron-log": "5.4.4",
-    "electron-updater": "6.8.9",
-    "esbuild": "0.28.2",
-    "fs-extra": "11.4.1",
     "less": "4.9.1",
     "postcss": "8.5.31",
     "tailwindcss": "4.3.3",
@@ -44,6 +38,7 @@
     "@lezer/highlight": "1.2.5",
     "@modelcontextprotocol/ext-apps": "1.7.5",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@tauri-apps/api": "2.13.0",
     "vue": "3.5.44",
     "vue-router": "5.4.0",
     "zod": "3.25.76"
@@ -61,7 +56,6 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "electron",
       "esbuild"
     ]
   }
