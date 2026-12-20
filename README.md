@@ -56,7 +56,7 @@ schedule PRO 是一款 macOS 桌面日程应用。今日办、待办池、便签
 xattr -cr /Applications/schedule-pro.app
 ```
 
-DMG 内附有 `安装说明.txt`。由于 ad-hoc 签名无法通过 Squirrel 的更新校验，应用内自动安装不可用；更新弹窗会同时提供“下载安装包”，手动覆盖安装即可。
+由于 ad-hoc 签名无法通过系统更新校验，应用内自动安装不可用；更新弹窗会同时提供“下载安装包”，手动覆盖安装即可。
 
 ## 数据
 
@@ -64,20 +64,20 @@ DMG 内附有 `安装说明.txt`。由于 ad-hoc 签名无法通过 Squirrel 的
 
 ## 本地开发
 
-需要 Node.js 与 pnpm：
+需要 Node.js、pnpm 与 Rust 工具链：
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-本地打包并验证：
+本地打包并验证（Tauri 2）：
 
 ```bash
 pnpm build:local
 ```
 
-产物在 `build/built/mac-arm64/schedule-pro.app`。
+产物在 `src-tauri/target/release/bundle/macos/schedule-pro.app`；完整打包 `pnpm build` 会同时生成 DMG。
 
 ## 产品页
 
