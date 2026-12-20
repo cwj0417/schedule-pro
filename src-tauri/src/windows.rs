@@ -648,7 +648,7 @@ pub fn setup_menu(app: &AppHandle) -> tauri::Result<()> {
         true,
         Some("CmdOrCtrl+Alt+I"),
     )?;
-    let close_item = PredefinedMenuItem::close_window(app, Some("close"))?;
+    let close_item = MenuItem::with_id(app, "close_window", "关闭窗口", true, Some("CmdOrCtrl+W"))?;
     let sep_file1 = PredefinedMenuItem::separator(app)?;
     let sep_file2 = PredefinedMenuItem::separator(app)?;
 
@@ -710,6 +710,16 @@ pub fn setup_menu(app: &AppHandle) -> tauri::Result<()> {
         "devtools" => {
             if let Some(window) = app_handle.get_webview_window("main") {
                 window.open_devtools();
+            }
+        }
+        "close_window" => {
+            // 无边框窗口没有原生关闭按钮, 预定义 close 不生效, 这里直接关闭当前聚焦窗口
+            if let Some((_, window)) = app_handle
+                .webview_windows()
+                .into_iter()
+                .find(|(_, window)| window.is_focused().unwrap_or(false))
+            {
+                let _ = window.close();
             }
         }
         "close_timer_widget" => close_timer_widget(app_handle),
