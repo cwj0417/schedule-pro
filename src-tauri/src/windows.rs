@@ -71,6 +71,21 @@ pub fn set_window_corner_radius(window: &WebviewWindow, radius: f64) {
 #[cfg(not(target_os = "macos"))]
 pub fn set_window_corner_radius(_window: &WebviewWindow, _radius: f64) {}
 
+#[cfg(target_os = "macos")]
+fn set_window_opacity(window: &WebviewWindow, opacity: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    unsafe {
+        let _: () = msg_send![ns_window as *mut AnyObject, setAlphaValue: opacity];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_window_opacity(_window: &WebviewWindow, _opacity: f64) {}
+
 pub fn create_main_window(app: &AppHandle, initial_route: Option<&str>) -> tauri::Result<WebviewWindow> {
     if let Some(window) = app.get_webview_window("main") {
         return Ok(window);
@@ -506,6 +521,12 @@ pub fn switch_to_sticky(app: &AppHandle, next: bool) {
 // 透明模式: 鼠标在顶部标题栏区域时允许交互, 其余区域鼠标穿透
 pub fn set_window_transparent(app: &AppHandle, window: &WebviewWindow, is_transparent: bool) {
     let label = window.label().to_string();
+    // 用原生窗口透明度(等价 Electron 的 setOpacity), 避免 CSS opacity 叠在 WebView 白底上发灰
+    let opacity_window = window.clone();
+    let opacity = if is_transparent { 0.7 } else { 1.0 };
+    let _ = window.run_on_main_thread(move || {
+        set_window_opacity(&opacity_window, opacity);
+    });
     let state = app.state::<AppState>();
     let generation = {
         let mut gens = state.transparent_gen.lock().unwrap();

@@ -1,5 +1,5 @@
 <template>
-  <div class="h-full relative" :style="{ opacity: isTransparent ? 0.7 : 1 }">
+  <div class="h-full relative">
     <div class="dragable h-10 w-full flex items-center" :style="{ backgroundColor: bgColor }" @dblclick="fullscreen">
       <div style="backgroundColor: var(--bg-1);"
         class="w-5 h-5 ml-5 hover:w-60 rounded-xl transition-all duration-500 overflow-hidden nodragable cursor-pointer">
