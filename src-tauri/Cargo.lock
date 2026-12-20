@@ -3035,6 +3035,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "libc",
+ "objc2",
  "pulldown-cmark",
  "serde",
  "serde_json",

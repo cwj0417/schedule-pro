@@ -168,6 +168,11 @@ pub fn toggle_fullscreen(
     window
         .set_simple_fullscreen(enable)
         .map_err(|e| e.to_string())?;
+    // 简单全屏时去掉圆角, 退出后恢复
+    windows::set_window_corner_radius(
+        &window,
+        if enable { 0.0 } else { windows::WINDOW_CORNER_RADIUS },
+    );
     if enable {
         fullscreen_windows.insert(label);
     } else {

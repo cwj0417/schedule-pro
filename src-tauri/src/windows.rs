@@ -15,6 +15,60 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 const STICKY_MIN_WIDTH: f64 = 400.0;
 const STICKY_MIN_HEIGHT: f64 = 360.0;
 const TIMER_WIDGET_SIZE: f64 = 168.0;
+pub const WINDOW_CORNER_RADIUS: f64 = 10.0;
+
+// Tauri 的无边框窗口在 macOS 上是直角, 这里给内容视图加圆角并让窗口背景透明, 还原 Electron 的窗口圆角
+#[cfg(target_os = "macos")]
+fn apply_rounded_corners(window: &WebviewWindow) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    let ns_window = ns_window as *mut AnyObject;
+    unsafe {
+        let _: () = msg_send![ns_window, setOpaque: Bool::NO];
+        let Some(ns_color) = AnyClass::get(c"NSColor") else {
+            return;
+        };
+        let clear: *mut AnyObject = msg_send![ns_color, clearColor];
+        let _: () = msg_send![ns_window, setBackgroundColor: clear];
+    }
+    set_window_corner_radius(window, WINDOW_CORNER_RADIUS);
+    unsafe {
+        let _: () = msg_send![ns_window, invalidateShadow];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_rounded_corners(_window: &WebviewWindow) {}
+
+#[cfg(target_os = "macos")]
+pub fn set_window_corner_radius(window: &WebviewWindow, radius: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    let ns_window = ns_window as *mut AnyObject;
+    unsafe {
+        let content_view: *mut AnyObject = msg_send![ns_window, contentView];
+        if content_view.is_null() {
+            return;
+        }
+        let _: () = msg_send![content_view, setWantsLayer: Bool::YES];
+        let layer: *mut AnyObject = msg_send![content_view, layer];
+        if layer.is_null() {
+            return;
+        }
+        let _: () = msg_send![layer, setCornerRadius: radius];
+        let _: () = msg_send![layer, setMasksToBounds: Bool::YES];
+        let _: () = msg_send![ns_window, invalidateShadow];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_window_corner_radius(_window: &WebviewWindow, _radius: f64) {}
 
 pub fn create_main_window(app: &AppHandle, initial_route: Option<&str>) -> tauri::Result<WebviewWindow> {
     if let Some(window) = app.get_webview_window("main") {
@@ -33,7 +87,9 @@ pub fn create_main_window(app: &AppHandle, initial_route: Option<&str>) -> tauri
             route_literal
         ));
     }
-    builder.build()
+    let window = builder.build()?;
+    apply_rounded_corners(&window);
+    Ok(window)
 }
 
 pub fn focus_or_create_main(app: &AppHandle, route: &str) {
@@ -66,8 +122,9 @@ pub fn create_settings_window(app: &AppHandle) {
         .decorations(false)
         .visible(false)
         .build();
-    if let Err(error) = result {
-        eprintln!("[window] create settings failed: {}", error);
+    match result {
+        Ok(window) => apply_rounded_corners(&window),
+        Err(error) => eprintln!("[window] create settings failed: {}", error),
     }
 }
 
@@ -206,7 +263,10 @@ pub fn create_sticky_window(app: &AppHandle, state: &AppState, id: u64) {
         .visible(false)
         .build();
     let window = match result {
-        Ok(window) => window,
+        Ok(window) => {
+            apply_rounded_corners(&window);
+            window
+        }
         Err(error) => {
             eprintln!("[window] create sticky {} failed: {}", id, error);
             return;
