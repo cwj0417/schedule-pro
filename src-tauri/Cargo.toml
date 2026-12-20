@@ -1,6 +1,6 @@
 [package]
 name = "schedule-pro"
-version = "2.0.0"
+version = "2.0.1"
 description = "manage schedule for daily production"
 authors = ["chenwj"]
 edition = "2021"
