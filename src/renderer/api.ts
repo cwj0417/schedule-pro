@@ -1,6 +1,7 @@
 // 渲染层与 Tauri 后端通信的统一封装: 保留原 window.apis 的调用形态, 页面代码改动最小
 import { invoke as tauriInvoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 
 const call = async (cmd: string, args?: Record<string, any>) => {
     try {
@@ -118,6 +119,9 @@ const ensureListening = () => {
                 console.error('[api] message listener error:', error)
             }
         })
+    }, {
+        // 默认 target 为 Any 时 Tauri 的定向 emit 也会命中所有窗口, 这里绑定当前窗口 label
+        target: getCurrentWindow().label,
     }).catch((error) => {
         listening = false
         console.error('[api] listen message failed:', error)
