@@ -24,8 +24,9 @@
 <script lang="ts" setup>
 import { computed, ref } from "vue";
 import { useTimer } from "../composition";
+import { apis } from "../api";
 
-const { send } = window.apis;
+const { send } = apis;
 const { timers } = useTimer();
 
 // 多个倒计时同时存在时, 只展示最先结束的那个

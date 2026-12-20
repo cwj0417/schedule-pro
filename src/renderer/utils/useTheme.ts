@@ -1,14 +1,13 @@
 // 通用主题监听组合式函数
 import { ref, onMounted, onUnmounted } from 'vue'
+import { apis } from '../api'
 
 export function useThemeListener() {
   const currentTheme = ref('system')
   let messageListener: ((data: any) => void) | null = null
 
   const setupThemeListener = () => {
-    if (!window.apis) return
-
-    const { onMessage, invoke } = window.apis
+    const { onMessage, invoke } = apis
 
     messageListener = ({ type, value }: any) => {
       if (type === 'themeChanged') {

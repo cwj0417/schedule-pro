@@ -114,7 +114,6 @@ defineExpose({ show })
   justify-content: center;
   padding: 16px;
   background: var(--backdrop);
-  -webkit-app-region: no-drag;
 }
 
 .confirm-card {

@@ -1,37 +1,40 @@
 import { watch, ref, toRaw, onMounted, onUnmounted } from 'vue'
 
 import { notification } from "../../type";
+import { apis } from "../api";
 
-const { fs, join, invoke, onMessage } = window.apis as any
+const { invoke, onMessage } = apis
 
 const useUserData = (name = 'main', init = {}, extraEffect: any = null, gotData: any = () => { }) => {
     let userData = ref<any>(init)
-    invoke('getUserPath')
-        .then((userpath: string) => {
-            const confPath = join(userpath, `${name}.json`)
-            if (fs.existsSync(confPath)) {
-                userData.value = JSON.parse(fs.readFileSync(confPath, { encoding: 'utf-8' }))
-                // console.log('got userdata', name, toRaw(userData.value))
-                gotData();
+    invoke('readUserData', name)
+        .then((data: any) => {
+            if (data !== null && data !== undefined) {
+                userData.value = data
             } else {
-                fs.writeFileSync(confPath, JSON.stringify(init))
-                gotData();
+                invoke('writeUserData', name, init)
             }
+            gotData();
             // 其他进程(如 MCP 服务)改写数据后, 从磁盘重新载入
             onMessage(({ type, value }: any) => {
-                if (type === 'userDataChanged' && value === name && fs.existsSync(confPath)) {
-                    try {
-                        userData.value = JSON.parse(fs.readFileSync(confPath, { encoding: 'utf-8' }))
-                    } catch (e) {
-                        console.error('reload user data failed', name, e)
-                    }
+                if (type === 'userDataChanged' && value === name) {
+                    invoke('readUserData', name)
+                        .then((next: any) => {
+                            if (next !== null && next !== undefined) userData.value = next
+                        })
+                        .catch((error: any) => console.error('reload user data failed', name, error))
                 }
             })
             watch(userData, val => {
-                // console.log('set userdata', name, toRaw(val))
-                fs.writeFileSync(confPath, JSON.stringify(val))
+                invoke('writeUserData', name, toRaw(val)).catch((error: any) => {
+                    console.error('write user data failed', name, error)
+                })
                 extraEffect?.(toRaw(val))
             }, { deep: true })
+        })
+        .catch((error: any) => {
+            console.error('read user data failed', name, error)
+            gotData();
         })
 
     return userData
@@ -39,7 +42,7 @@ const useUserData = (name = 'main', init = {}, extraEffect: any = null, gotData:
 
 const useTimer = () => {
     let timers: any = ref([]);
-    let timerHandler: NodeJS.Timeout | null = null;
+    let timerHandler: ReturnType<typeof setInterval> | null = null;
 
     // 每秒重新拉取一次队列: 迟到创建的倒计时也能立即出现, 且已删除/已结束的会及时消失
     const tick = () => {

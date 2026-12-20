@@ -55,12 +55,13 @@ import { useRouter } from "vue-router";
 import { useTimer } from "../composition";
 import { formatCountdown } from "../utils/time";
 import empty from "../components/empty.vue";
+import { apis } from "../api";
 
 const contentinput = ref<string>("");
 const countdown = ref<number>(5);
 const presetMinutes = [5, 10, 20, 35];
 
-const { send } = window.apis;
+const { send } = apis;
 
 const handleEnter = () => {
   const content = contentinput.value;

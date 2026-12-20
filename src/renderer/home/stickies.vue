@@ -41,6 +41,7 @@ import ArrowUpSvg from "@/assets/svg/arrowup.svg";
 import FileSvg from "@/assets/svg/file.svg";
 import { getBg } from "../composition";
 import { formatRelativeTime } from "../utils/time";
+import { apis } from "../api";
 
 const props = defineProps(['search']);
 
@@ -65,7 +66,7 @@ const getFileNameFromSticky = (sticky: any): string => {
   return parts[parts.length - 1] || '文件便签';
 };
 
-const { send, onMessage } = window.apis;
+const { send, onMessage } = apis;
 const stickies = ref<any[]>([]);
 const activeKey = ref<any>(0);
 const isFinding = ref<boolean>(false);

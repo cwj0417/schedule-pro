@@ -2,14 +2,14 @@
     <div class="min-h-screen relative overflow-hidden"
         style="background: linear-gradient(to bottom right, var(--bg-0), var(--bg-1));">
         <!-- 可拖动的标题栏 -->
-        <div class="flex items-center h-12 backdrop-blur-xl px-5 relative z-10 select-none"
-            style="-webkit-app-region: drag; background: var(--glass-bg); border-bottom: 1px solid var(--border-1);">
+        <div class="dragable flex items-center h-12 backdrop-blur-xl px-5 relative z-10 select-none"
+            style="background: var(--glass-bg); border-bottom: 1px solid var(--border-1);">
             <div class="flex items-center pl-0 flex-shrink-0 whitespace-nowrap font-semibold pointer-events-none"
-                style="-webkit-app-region: no-drag; color: var(--color-0);">
+                style="color: var(--color-0);">
                 <span class="text-md font-bold">设置</span>
                 <keyboard class="ml-2" :disabled="true" :value="['metaKey', ',']" />
             </div>
-            <div class="ml-auto" style="-webkit-app-region: no-drag;">
+            <div class="ml-auto nodragable">
                 <button @click="closeWindow"
                     class="w-8 h-8 rounded-full transition-all duration-200 flex items-center justify-center group hover-close-btn"
                     style="background: var(--bg-2); color: var(--color-1);">
@@ -401,55 +401,6 @@
                     </div>
                 </div>
 
-                <!-- Agent 设置 -->
-                <div class="backdrop-blur-xl rounded-2xl p-5 settings-card hover-fill"
-                    style="background: var(--glass-bg); border: 1px solid var(--border-1); box-shadow: var(--shadow-1); --hover-fill: var(--theme-5);">
-                    <div class="flex items-center gap-4 section-header" data-section="agent"
-                        :class="{ 'is-open': openSection === 'agent' }" @click="toggleSection('agent')">
-                        <div
-                            class="w-12 h-12 rounded-xl flex items-center justify-center" style="background: var(--theme-5); color: var(--theme-0);">
-                            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="3" y="4" width="18" height="16" rx="2" />
-                                <path d="m7 9 4 3-4 3" />
-                                <path d="M13 15h4" />
-                            </svg>
-                        </div>
-                        <div class="flex-1">
-                            <h2 class="text-sm font-semibold" style="color: var(--color-0);">Agent 设置</h2>
-                            <p class="text-xs" style="color: var(--color-2);">配置外部 Agent 命令，在便签中一键调用</p>
-                        </div>
-                    </div>
-                    
-                    <div v-show="openSection === 'agent'" class="section-body flex flex-col gap-4">
-                        <div class="flex flex-col gap-2">
-                            <label class="text-xs font-medium" style="color: var(--color-1);">Agent 命令（可选）</label>
-                            <input v-model="agentCommandInput"
-                                class="w-full px-3 py-2 rounded-lg border-2 transition-all duration-200 focus:outline-none"
-                                :style="{
-                                    'border-color': agentCommandInput ? 'var(--theme-0)' : 'var(--border-1)',
-                                    'background': 'var(--bg-0)',
-                                    'color': 'var(--color-1)'
-                                }"
-                                placeholder="例如: claude -p  （prompt 从 stdin 传入）">
-                            <input v-model="agentCwdInput"
-                                class="w-full px-3 py-2 rounded-lg border-2 transition-all duration-200 focus:outline-none"
-                                :style="{
-                                    'border-color': agentCwdInput ? 'var(--theme-0)' : 'var(--border-1)',
-                                    'background': 'var(--bg-0)',
-                                    'color': 'var(--color-1)'
-                                }"
-                                placeholder="Agent 工作目录（可选，默认用户主目录）">
-                            <p class="text-xs leading-5" style="color: var(--color-2);">
-                                留空时，便签里的 Agent 操作会复制 prompt 并打开 Trae；配置后自动执行命令，stdout 作为结果。
-                                建议使用非交互模式（如 claude -p / codex exec），交互式 TUI 可能无法正常读取输出。
-                                可用环境变量 SCHEDULE_PRO_AGENT_PROMPT（prompt 临时文件路径）和 SCHEDULE_PRO_MCP_URL。
-                                修改后自动保存。
-                            </p>
-                        </div>
-                    </div>
-                </div>
-
                 <!-- MCP 服务 -->
                 <div class="backdrop-blur-xl rounded-2xl p-5 settings-card hover-fill"
                     style="background: var(--glass-bg); border: 1px solid var(--border-1); box-shadow: var(--shadow-1); --hover-fill: var(--theme-5);">
@@ -533,8 +484,9 @@ import { ref, onMounted, reactive, computed, nextTick, watch } from 'vue'
 import keyboard from '../components/keyboards.vue'
 import AlertMessage from '../components/AlertMessage.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
+import { apis } from '../api'
 
-const { send, invoke, onMessage, copyText } = window.apis
+const { send, invoke, onMessage, copyText } = apis
 
 const alertRef = ref<InstanceType<typeof AlertMessage> | null>(null)
 const confirmRef = ref<InstanceType<typeof ConfirmModal> | null>(null)
@@ -631,10 +583,6 @@ const toggleSearchHint = async () => {
         searchHint.value = !searchHint.value
     }
 }
-
-// Agent 设置相关变量
-const agentCommandInput = ref('')
-const agentCwdInput = ref('')
 
 // MCP 服务
 const mcpStatus = reactive({
@@ -751,25 +699,6 @@ const removeFilePath = (fPath: string) => {
     const { [fPath]: _, ...rest } = fileModePaths.value
     fileModePaths.value = rest
 }
-
-// Agent 配置即时保存
-let agentSaveTimer: any = null
-let agentConfigLoaded = false
-watch([agentCommandInput, agentCwdInput], () => {
-    if (!agentConfigLoaded) return
-    clearTimeout(agentSaveTimer)
-    agentSaveTimer = setTimeout(async () => {
-        try {
-            await invoke('setAgentConfig', {
-                command: agentCommandInput.value,
-                cwd: agentCwdInput.value
-            })
-        } catch (error) {
-            console.error('保存 Agent 配置失败:', error)
-            tip('保存失败', 'error')
-        }
-    }, 500)
-})
 
 const closeWindow = () => {
     send('hideWindow')
@@ -1020,16 +949,6 @@ onMounted(async () => {
     // 获取 MCP 服务状态
     await loadMcpStatus()
 
-    // 加载 Agent 配置
-    try {
-        const agentConfig: any = await invoke('getAgentConfig')
-        agentCommandInput.value = agentConfig?.command || ''
-        agentCwdInput.value = agentConfig?.cwd || ''
-    } catch (error) {
-        console.error('加载 Agent 配置失败:', error)
-    }
-    agentConfigLoaded = true
-
     // 加载文件模式设置
     try {
         const settings = await invoke('getFileModeSettings')
@@ -1083,7 +1002,7 @@ onMounted(async () => {
 }
 
 /* 确保拖拽区域不可选中文本 */
-[style*="-webkit-app-region: drag"] {
+.dragable {
     user-select: none;
     -webkit-user-select: none;
 }

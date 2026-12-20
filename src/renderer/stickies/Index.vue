@@ -1,5 +1,5 @@
 <template>
-  <div class="h-full relative">
+  <div class="h-full relative" :style="{ opacity: isTransparent ? 0.7 : 1 }">
     <div class="dragable h-10 w-full flex items-center" :style="{ backgroundColor: bgColor }" @dblclick="fullscreen">
       <div style="backgroundColor: var(--bg-1);"
         class="w-5 h-5 ml-5 hover:w-60 rounded-xl transition-all duration-500 overflow-hidden nodragable cursor-pointer">
@@ -65,25 +65,6 @@
 
       <!-- 右侧操作区 -->
       <div class="h-5 pr-5 flex leading-4 nodragable items-center">
-        <div class="relative">
-          <div class="cursor-pointer ml-3" @click="showGenerateMenu = !showGenerateMenu" :class="{ 'opacity-50': isGenerating }">
-            <svg v-if="isGenerating" class="inline-block animate-spin" width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 12a9 9 0 11-6.219-8.56" />
-            </svg>
-            <svg v-else class="inline-block" width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
-            </svg>
-          </div>
-          <div v-if="showGenerateMenu" class="dropdown-panel generate-menu">
-            <div class="generate-menu-section">
-              <div class="menu-group-label">交给 Agent</div>
-              <button @click="openAgentPrompt" class="menu-btn hover-fill">自定义 Prompt…</button>
-              <button @click="handOffToAgent('blog')" class="menu-btn hover-fill">扩写成博客</button>
-              <button @click="handOffToAgent('file')" class="menu-btn hover-fill">创建成博客文件</button>
-            </div>
-          </div>
-        </div>
-        <div class="w-px h-2.5 float-left ml-3" style="backgroundColor: var(--bg-2);margin-top: 5px" />
         <div v-if="!isFileMode" class="cursor-pointer ml-3 transition-opacity" :class="{ 'opacity-30': !canToggleFileMode }" :title="!canToggleFileMode ? '仅空便签可切换文件模式' : '文件模式'" @click="toggleFileMode">
           <FileSvg class="inline-block" style="color: var(--color-2)" />
         </div>
@@ -124,38 +105,10 @@
       <span>更新于 {{ formatStickyDateTime(stickyMeta.updatedAt) }}</span>
     </div>
 
-    <!-- Agent 执行进度 -->
-    <div v-if="agentProgress" class="agent-progress nodragable" :class="`is-${agentProgress.phase}`">
-      <div class="agent-progress-row">
-        <svg v-if="agentProgress.phase === 'running'" class="agent-progress-spinner" width="12" height="12"
-          viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M21 12a9 9 0 11-6.219-8.56" />
-        </svg>
-        <svg v-else-if="agentProgress.phase === 'done'" width="12" height="12" viewBox="0 0 24 24" fill="none"
-          stroke="currentColor" stroke-width="2">
-          <path d="M20 6 9 17l-5-5" />
-        </svg>
-        <svg v-else width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 8v4M12 16h.01" />
-        </svg>
-        <span class="agent-progress-title">{{ agentProgress.title }}</span>
-        <span class="agent-progress-elapsed">{{ agentElapsedText }}</span>
-        <button v-if="agentProgress.phase === 'running'" class="agent-progress-cancel" @click="cancelAgent">取消</button>
-      </div>
-      <div v-if="agentDetailText" class="agent-progress-detail">{{ agentDetailText }}</div>
-      <div v-if="agentProgress.lines && agentProgress.lines.length" class="agent-progress-log">
-        <div v-for="(line, index) in agentProgress.lines" :key="index" class="agent-progress-message" :title="line">
-          {{ line }}
-        </div>
-      </div>
-      <div v-else class="agent-progress-message" :title="agentProgress.message">{{ agentProgress.message || '…' }}</div>
-    </div>
   </div>
 
   <!-- Toast -->
   <Toast ref="toastRef" />
-  <AlertMessage ref="alertRef" />
 
   <!-- 参数收集对话框 -->
   <div v-if="paramDialog.visible" class="modal-overlay">
@@ -172,45 +125,31 @@
     </div>
   </div>
 
-  <!-- 交给 Agent：自定义 Prompt -->
-  <div v-if="agentPrompt.visible" class="modal-overlay">
-    <div class="modal-dialog">
-      <div class="modal-title">交给 Agent</div>
-      <textarea v-model="agentPrompt.text" class="param-input agent-prompt-input" rows="4"
-        placeholder="例如：把这段扩写成博客" @keydown.esc="agentPrompt.visible = false"></textarea>
-      <div class="modal-actions">
-        <button @click="agentPrompt.visible = false" class="modal-btn modal-btn-cancel">取消</button>
-        <button @click="submitAgentPrompt" class="modal-btn modal-btn-primary">发送</button>
-      </div>
-    </div>
-  </div>
 </template>
 
 <script lang="ts" setup>
 import { onMounted, onUnmounted, ref, computed, nextTick, shallowRef } from "vue";
 import { useUserData, getBg } from "../composition";
 import Toast from "../components/Toast.vue";
-import AlertMessage from "../components/AlertMessage.vue";
 import TrashSvg from "@/assets/svg/trash.svg";
 import ArrowupSvg from "@/assets/svg/arrowup.svg";
 import TransparentSvg from "@/assets/svg/transparent.svg";
 import FileSvg from "@/assets/svg/file.svg";
 import { useEditor, setWordWrap } from '../composition/editor';
+import { apis } from "../api";
 
 const getquery = () => {
-  const matched = location.href.match(/\?id=([^&]+)&bg=(.+)/);
+  const matched = location.href.match(/\?id=([^&]+)(?:&bg=(.+))?/);
   return matched ? [matched[1], matched[2]] : [];
 };
 
-const { send, onMessage, invoke } = window.apis;
+const { send, onMessage, invoke } = apis;
 const [id, bg] = getquery();
-let bgColor = ref<string>("white");
+let bgColor = ref<string>(bg ? getBg(bg) : getBg("9"));
 let isPin = ref<boolean>(false);
 let isTransparent = ref<boolean>(false);
 let wordWrap = ref<boolean>(true);
-let isGenerating = ref<boolean>(false);
-let showGenerateMenu = ref<boolean>(false);
-let timerHandler: NodeJS.Timeout | null = null;
+let timerHandler: ReturnType<typeof setInterval> | null = null;
 
 let data = shallowRef<any>(null);
 let editorView: any = null;
@@ -222,7 +161,7 @@ let savedFileContent: string | null = null; // 最近一次从磁盘读取/写�
 const fileModeOperations = ref<{ name: string, command: string, params?: string[] }[]>([]);
 
 // 便签的创建/更新时间
-const stickyMeta = ref<{ createdAt?: number; updatedAt?: number; fromMcp?: boolean }>({});
+const stickyMeta = ref<{ createdAt?: number; updatedAt?: number; fromMcp?: boolean; backgroundColor?: string }>({});
 const formatStickyDate = (timestamp?: number) => {
   if (!timestamp) return '-';
   const d = new Date(timestamp);
@@ -247,79 +186,6 @@ const fileFilterInputRef = ref<HTMLInputElement | null>(null);
 const paramDialog = ref<{ visible: boolean; opName: string; params: string[]; values: string[]; currentIndex: number; command: string }>({
   visible: false, opName: '', params: [], values: [], currentIndex: 0, command: ''
 });
-
-// 交给 Agent 的自定义 Prompt 对话框
-const agentPrompt = ref({ visible: false, text: '' });
-
-// Agent 执行进度
-const agentProgress = ref<{
-  title: string;
-  message: string;
-  phase: 'running' | 'done' | 'error';
-  pid?: number;
-  bytes?: number;
-  lines?: string[];
-} | null>(null);
-const agentElapsed = ref(0);
-const agentIdle = ref(-1); // -1 表示还没有任何输出
-let agentLastOutputAt = 0;
-let agentTaskId = '';
-let agentTickTimer: NodeJS.Timeout | null = null;
-let agentHideTimer: NodeJS.Timeout | null = null;
-
-const agentElapsedText = computed(() => {
-  const total = Math.floor(agentElapsed.value / 1000);
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-});
-
-const formatBytes = (bytes: number) => {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-};
-
-// 运行中显示 PID、累计输出量、距离上次输出的时间, 用来确认 Agent 还活着
-const agentDetailText = computed(() => {
-  const progress = agentProgress.value;
-  if (!progress || progress.phase !== 'running') return '';
-  const parts: string[] = [];
-  if (progress.pid) parts.push(`PID ${progress.pid}`);
-  parts.push(`输出 ${formatBytes(progress.bytes || 0)}`);
-  if (agentIdle.value < 0) parts.push('等待输出…');
-  else if (agentIdle.value <= 1) parts.push('刚刚有输出');
-  else parts.push(`${agentIdle.value}s 前有输出`);
-  return parts.join(' · ');
-});
-
-const startAgentProgress = (title: string) => {
-  if (agentHideTimer) { clearTimeout(agentHideTimer); agentHideTimer = null; }
-  if (agentTickTimer) { clearInterval(agentTickTimer); agentTickTimer = null; }
-  agentProgress.value = { title, message: '正在准备…', phase: 'running', bytes: 0 };
-  agentElapsed.value = 0;
-  agentIdle.value = -1;
-  agentLastOutputAt = 0;
-  const startedAt = Date.now();
-  agentTickTimer = setInterval(() => {
-    agentElapsed.value = Date.now() - startedAt;
-    if (agentLastOutputAt) agentIdle.value = Math.max(0, Math.floor((Date.now() - agentLastOutputAt) / 1000));
-  }, 1000);
-};
-
-const finishAgentProgress = (phase: 'done' | 'error', title: string, message: string) => {
-  if (agentTickTimer) { clearInterval(agentTickTimer); agentTickTimer = null; }
-  if (agentHideTimer) clearTimeout(agentHideTimer);
-  agentProgress.value = { title, message, phase };
-  agentHideTimer = setTimeout(() => {
-    agentHideTimer = null;
-    if (!isGenerating.value) agentProgress.value = null;
-  }, phase === 'error' ? 8000 : 5000);
-};
-
-const cancelAgent = async () => {
-  if (!isGenerating.value || !agentTaskId) return;
-  if (agentProgress.value) agentProgress.value = { ...agentProgress.value, message: '正在取消…' };
-  try { await invoke('cancelAgentTask', agentTaskId); } catch (e) { }
-};
 
 const fileName = computed(() => {
   if (!filePath.value) return '';
@@ -383,7 +249,6 @@ const doExecute = async (command: string, opName: string) => {
 };
 
 const toastRef = ref<InstanceType<typeof Toast> | null>(null);
-const alertRef = ref<InstanceType<typeof AlertMessage> | null>(null);
 
 const canToggleFileMode = computed(() => {
   if (isFileMode.value) return true;
@@ -405,20 +270,6 @@ const extractFilePath = (content: string): string => {
 
 const formatFileContent = (path: string): string => {
   return `${FILE_PREFIX}${path}`;
-};
-
-const clickThoughMouseEnter = () => {
-  if (isTransparent.value) {
-    send("set-ignore-mouse-events", false);
-  }
-};
-
-const clickThoughMouseLeave = () => {
-  if (isTransparent.value) {
-    send("set-ignore-mouse-events", true, {
-      forward: true,
-    });
-  }
 };
 
 const saveToFile = () => {
@@ -592,7 +443,6 @@ onMounted(async () => {
   // 先读取换行偏好, 保证编辑器初始化时即按偏好渲染
   wordWrap.value = await invoke('getWordWrap');
   if (id) {
-    bgColor.value = getBg(bg);
     data.value = useUserData(
       "sticky" + id,
       { content: "" },
@@ -636,47 +486,20 @@ onMounted(async () => {
       data.value.value.content = value.content;
       initEditor();
     }
-    if (type === "agentProgress") {
-      // 只处理当前便签发起的任务
-      if (agentProgress.value && String(value?.taskId) === agentTaskId && value?.phase !== 'done') {
-        if (value?.lastOutputAt) agentLastOutputAt = Number(value.lastOutputAt);
-        agentProgress.value = {
-          ...agentProgress.value,
-          message: String(value?.message || ''),
-          pid: value?.pid ? Number(value.pid) : agentProgress.value.pid,
-          bytes: value?.bytes != null ? Number(value.bytes) : agentProgress.value.bytes,
-          lines: Array.isArray(value?.lines) ? value.lines.map((line: any) => String(line)) : agentProgress.value.lines
-        };
-      }
-    }
   });
 
-  // 拉取创建/更新时间
+  // 拉取创建/更新时间与背景色
   if (id) {
     invoke('getStickyMeta', id).then((meta: any) => {
-      if (meta) stickyMeta.value = meta;
+      if (meta) {
+        stickyMeta.value = meta;
+        if (meta.backgroundColor) bgColor.value = getBg(String(meta.backgroundColor));
+      }
     }).catch(() => { });
   }
-
-  document
-    .getElementsByClassName("dragable")[0]
-    .addEventListener("mouseenter", clickThoughMouseEnter);
-  document
-    .getElementsByClassName("dragable")[0]
-    .addEventListener("mouseleave", clickThoughMouseLeave);
 });
 
 onUnmounted(() => {
-  if (agentTickTimer) clearInterval(agentTickTimer);
-  if (agentHideTimer) clearTimeout(agentHideTimer);
-
-  document
-    .getElementsByClassName("dragable")[0]
-    .removeEventListener("mouseenter", clickThoughMouseEnter);
-  document
-    .getElementsByClassName("dragable")[0]
-    .removeEventListener("mouseleave", clickThoughMouseLeave);
-
   if (editorView) {
     editorView.destroy();
     editorView = null;
@@ -715,125 +538,6 @@ const toggleWordWrap = () => {
   invoke("setWordWrap", wordWrap.value);
 };
 
-const collectStickyContent = () => {
-  if (editorView) {
-    const selection = editorView.state.selection.main;
-    const selectedText = editorView.state.doc.sliceString(selection.from, selection.to);
-    const fullContent = isFileMode.value ? fileContent.value : (data.value?.value?.content || '');
-    return selectedText.trim() || fullContent;
-  }
-  return isFileMode.value ? fileContent.value : (data.value?.value?.content || '');
-};
-
-const buildAgentPrompt = (instruction: string, content: string, mcpUrl: string, mode: 'custom' | 'blog' | 'file') => {
-  const lines = [
-    '你是一个可以自主使用 skill 和 MCP 工具的 agent。',
-    '',
-    '【任务】',
-    instruction,
-    '',
-    '【便签内容】',
-    content,
-    '',
-    '【执行约定】',
-  ];
-  if (mode === 'file') {
-    lines.push('- 直接输出最终 Markdown 正文，不要写入文件，也不要输出额外说明；schedule-pro 会把你的输出保存为 .md 文件。');
-  } else {
-    if (mcpUrl) {
-      lines.push(`- 如果需要把结果保存回 schedule-pro，请调用 schedule-pro MCP（${mcpUrl}）的 create_sticky 工具。`);
-    }
-    lines.push('- 你的最终输出也会被自动保存为一条新便签；如果已经通过 MCP 创建了便签，则不会重复保存。');
-    lines.push('- 不要输出与任务无关的寒暄或解释。');
-  }
-  return lines.join('\n');
-};
-
-const deriveTitle = (text: string) => {
-  const line = text.split('\n').map(item => item.trim()).find(Boolean) || '博客';
-  return line.replace(/^#+\s*/, '').slice(0, 40);
-};
-
-const runAgent = async (mode: 'custom' | 'blog' | 'file', instruction: string) => {
-  if (isGenerating.value) return;
-  showGenerateMenu.value = false;
-
-  const content = collectStickyContent();
-  if (!content || content.trim() === '') {
-    alertRef.value?.show('请先在便签中输入内容或选中文本', 'warning');
-    return;
-  }
-
-  agentTaskId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  startAgentProgress(mode === 'file' ? '正在生成博客文件' : '正在交给 Agent');
-  isGenerating.value = true;
-  try {
-    let mcpUrl = '';
-    try {
-      const status: any = await invoke('getMcpStatus');
-      if (status?.running) mcpUrl = String(status.url || '');
-    } catch (e) { }
-
-    const prompt = buildAgentPrompt(instruction, content, mcpUrl, mode);
-    const result: any = await invoke('runAgentTask', { taskId: agentTaskId, prompt, mode });
-
-    if (result?.handedOff) {
-      finishAgentProgress('done', '已交给 Trae', '已复制 prompt 并打开 Trae，粘贴后发送即可');
-      return;
-    }
-
-    const output = String(result?.stdout || '').trim();
-
-    if (mode === 'file') {
-      if (!output) {
-        finishAgentProgress('error', 'Agent 没有返回内容', '未创建文件');
-        return;
-      }
-      const saved: any = await invoke('saveMarkdownFile', { content: output, defaultName: deriveTitle(output) });
-      if (saved?.canceled) {
-        finishAgentProgress('done', '已取消保存', 'Agent 已生成内容，但保存对话框被取消');
-      } else {
-        finishAgentProgress('done', '博客文件已保存', String(saved?.filePath || ''));
-      }
-      return;
-    }
-
-    if (result?.createdByAgent) {
-      finishAgentProgress('done', 'Agent 已完成', '已通过 MCP 写回便签');
-    } else if (result?.stickyId) {
-      finishAgentProgress('done', 'Agent 已完成', '结果已保存为新便签');
-    } else {
-      finishAgentProgress('error', 'Agent 已完成', '但没有返回内容');
-    }
-  } catch (error: any) {
-    const message = String(error?.message || error || 'Agent 执行失败');
-    const canceled = /已取消|canceled|cancelled/i.test(message);
-    if (canceled) finishAgentProgress('done', '已取消', 'Agent 任务已停止');
-    else finishAgentProgress('error', 'Agent 执行失败', message);
-  } finally {
-    isGenerating.value = false;
-  }
-};
-
-const openAgentPrompt = () => {
-  if (isGenerating.value) return;
-  showGenerateMenu.value = false;
-  agentPrompt.value = { visible: true, text: '' };
-};
-
-const submitAgentPrompt = async () => {
-  const text = agentPrompt.value.text.trim();
-  if (!text) return;
-  agentPrompt.value.visible = false;
-  await runAgent('custom', text);
-};
-
-const handOffToAgent = async (mode: 'blog' | 'file') => {
-  const instruction = mode === 'file'
-    ? '请把下面这份便签内容扩写成一篇完整、可发布的博客文章：保留核心观点，补齐结构、例子和过渡，使用 Markdown 格式，并直接输出正文。'
-    : '请把下面这份便签内容扩写成一篇完整、可发布的博客文章：保留核心观点，补齐结构、例子和过渡，使用 Markdown 格式。';
-  await runAgent(mode, instruction);
-};
 </script>
 
 <style lang="less" scoped>
@@ -907,137 +611,6 @@ const handOffToAgent = async (mode: 'blog' | 'file') => {
   }
 }
 
-/* 生成菜单下拉 */
-.generate-menu {
-  top: 1.5rem;
-  right: 0;
-  width: 14rem;
-  padding: 0.75rem;
-}
-
-.generate-menu-section {
-  display: flex;
-  flex-direction: column;
-}
-
-.menu-group-label {
-  padding: 0 0.75rem;
-  margin-bottom: 0.25rem;
-  font-size: 0.75rem;
-  color: var(--color-2);
-}
-
-.menu-btn {
-  width: 100%;
-  text-align: left;
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.25rem;
-  font-size: 0.875rem;
-  color: var(--color-1);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  --hover-fill: var(--bg-3);
-}
-
-/* ========== Agent 执行进度 ========== */
-.agent-progress {
-  position: absolute;
-  left: 0.5rem;
-  right: 0.5rem;
-  bottom: 1.5rem;
-  z-index: 40;
-  padding: 0.5rem 0.625rem;
-  border-radius: 0.5rem;
-  background: var(--bg-1);
-  border: 1px solid var(--border-1);
-  box-shadow: 0 8px 20px -6px var(--shadow-0);
-  color: var(--color-1);
-
-  &.is-error {
-    border-color: var(--error-0);
-    color: var(--error-0);
-  }
-
-  &.is-done {
-    border-color: var(--theme-0);
-  }
-}
-
-.agent-progress-row {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  font-size: 0.75rem;
-}
-
-.agent-progress-spinner {
-  animation: agent-spin 1s linear infinite;
-}
-
-@keyframes agent-spin {
-  to { transform: rotate(360deg); }
-}
-
-.agent-progress-title {
-  font-weight: 600;
-}
-
-.agent-progress-elapsed {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.6;
-}
-
-.agent-progress-cancel {
-  padding: 0.125rem 0.5rem;
-  border-radius: 0.25rem;
-  font-size: 0.75rem;
-  color: var(--color-1);
-  background: var(--bg-2);
-  border: none;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--bg-3);
-  }
-}
-
-.agent-progress-detail {
-  margin-top: 0.25rem;
-  font-size: 0.6875rem;
-  opacity: 0.55;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.agent-progress-log {
-  margin-top: 0.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-
-  .agent-progress-message {
-    margin-top: 0;
-    opacity: 0.55;
-  }
-
-  .agent-progress-message:last-child {
-    opacity: 0.85;
-  }
-}
-
-.agent-progress-message {
-  margin-top: 0.25rem;
-  font-size: 0.75rem;
-  opacity: 0.75;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* ========== 模态框 ========== */
 .modal-overlay {
   position: fixed;
@@ -1075,13 +648,6 @@ const handOffToAgent = async (mode: 'blog' | 'file') => {
   margin-bottom: 0.75rem;
   background: var(--bg-0);
   color: var(--color-1);
-}
-
-.agent-prompt-input {
-  min-height: 5rem;
-  resize: vertical;
-  line-height: 1.5;
-  font-family: inherit;
 }
 
 .modal-actions {

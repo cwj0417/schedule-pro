@@ -4,7 +4,6 @@
   color: var(--color-0);
   .page-title {
     @apply w-full h-16 leading-8 py-4 text-center font-bold tracking-wide;
-    -webkit-app-region: drag;
     user-select: none;
     border-bottom: 1px solid var(--border-0);
   }
@@ -137,9 +136,7 @@
     height: 56px;
     padding: 0 20px;
     border-bottom: 1px solid var(--border-0);
-    // 标题栏不再整体作为拖拽区域: 拖拽只落在中间标题和右侧空白上.
-    // drag 区域会吞掉鼠标事件, 返回按钮所在的左侧必须完全避开它
-    -webkit-app-region: no-drag;
+    // 标题栏整体不拖拽: 拖拽只落在中间标题和右侧空白上, 返回按钮所在的左侧保持可点击
 
     .back-home {
       justify-self: start;
@@ -156,7 +153,6 @@
       color: var(--color-2);
       white-space: nowrap;
       cursor: pointer;
-      -webkit-app-region: no-drag;
       transition: color 0.15s ease, background-color 0.15s ease;
 
       svg {
@@ -177,12 +173,10 @@
       letter-spacing: 0.04em;
       color: var(--color-0);
       white-space: nowrap;
-      -webkit-app-region: drag;
     }
 
     .title-drag {
       align-self: stretch;
-      -webkit-app-region: drag;
     }
   }
 

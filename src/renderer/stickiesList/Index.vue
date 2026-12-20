@@ -63,8 +63,9 @@ import keyboard from "../components/keyboards.vue";
 import ConfirmModal from "../components/ConfirmModal.vue";
 import { getBg } from "../composition";
 import { formatRelativeTime } from "../utils/time";
+import { apis } from "../api";
 
-const { send, invoke, onMessage } = window.apis;
+const { send, invoke, onMessage } = apis;
 
 const router = useRouter();
 const goHome = () => router.replace("/home");

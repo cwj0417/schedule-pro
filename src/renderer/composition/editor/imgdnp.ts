@@ -1,4 +1,4 @@
-const { fs, join, invoke, Buffer } = (window as any).apis
+import { apis } from "../../api"
 import { onMounted } from 'vue';
 import {
     EditorView,
@@ -10,6 +10,18 @@ import {
     WidgetType,
 } from "@codemirror/view"
 import { deleteCharBackward } from '@codemirror/commands';
+
+const { invoke, join } = apis
+
+const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
+    const bytes = new Uint8Array(buffer)
+    let binary = ''
+    const chunk = 0x8000
+    for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+    }
+    return btoa(binary)
+}
 
 export const useImgDnPPlugin = () => {
     let userPath: string
@@ -30,7 +42,7 @@ export const useImgDnPPlugin = () => {
                 })
                 try {
                     if (url.startsWith('file')) {
-                        fs.unlinkSync(url.substring(7));
+                        invoke('removeFile', url.substring(7)).catch(() => { })
                     }
                 } catch (e) {
                     console.log(e);
@@ -53,8 +65,14 @@ export const useImgDnPPlugin = () => {
             img.style.width = '100px';
             img.alt = this.alt;
             img.title = this.alt;
-            img.src = this.url;
             img.style.cursor = 'pointer';
+            if (this.url.startsWith('file://')) {
+                invoke('readImageDataUrl', this.url.substring(7))
+                    .then((src: string) => { img.src = src })
+                    .catch((error: any) => console.error('load image failed:', error));
+            } else {
+                img.src = this.url;
+            }
             img.addEventListener('click', () => {
                 if (img.style.width === '100px') {
                     img.style.width = '100%';
@@ -101,9 +119,10 @@ export const useImgDnPPlugin = () => {
         const reader = new FileReader()
         reader.readAsArrayBuffer(file)
         reader.onload = () => {
-            const fcontent = reader.result as string
-            fs.writeFileSync(fileName, Buffer.Buffer(fcontent))
-            cb(fileName)
+            const dataBase64 = arrayBufferToBase64(reader.result as ArrayBuffer)
+            invoke('writeBinaryFile', fileName, dataBase64)
+                .then(() => cb(fileName))
+                .catch((error: any) => console.error('save image failed:', error))
         }
     }
     const ImageDropAndPaste = [keymap.of([delImage]), imagePlugin, EditorView.domEventHandlers({
@@ -138,11 +157,8 @@ export const useImgDnPPlugin = () => {
         invoke('getUserPath')
             .then((path: string) => {
                 userPath = path
-                if (!fs.existsSync(join(path, 'imgcache'))) {
-                    fs.mkdirSync(join(path, 'imgcache'))
-                }
             })
-        
+            .catch(() => { })
     })
     return ImageDropAndPaste
 }

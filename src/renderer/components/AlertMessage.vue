@@ -88,7 +88,6 @@ defineExpose({ show })
   color: var(--color-0);
   font-size: 12px;
   line-height: 1.5;
-  -webkit-app-region: no-drag;
   transform: translateX(-50%);
 }
 

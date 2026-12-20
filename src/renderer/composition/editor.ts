@@ -66,7 +66,7 @@ const wordWrapCompartment = new Compartment()
 const wordWrapExtension = (enabled: boolean) => enabled ? EditorView.lineWrapping : []
 
 const useEditor = (init: () => string, onchange: (v: string) => void, dom: () => HTMLElement, wordWrap = true): EditorView => {
-    let debounce: NodeJS.Timeout
+    let debounce: ReturnType<typeof setTimeout>
     const ImageDropAndPaste = useImgDnPPlugin()
     let startState = EditorState.create({
         doc: init(),

@@ -234,6 +234,7 @@ import { getTs } from "../utils/time";
 import stikies from "./stickies.vue";
 import { useSearchContent } from "../components/searchContent";
 import searchResult from "../components/searchResult.vue";
+import { apis } from "../api";
 
 import CountdownSvg from "@/assets/svg/countdown.svg";
 import Logo from "@/assets/svg/logo.svg";
@@ -297,19 +298,7 @@ const ensureShortcutDefaults = () => {
   config.value.main = config.value.main ?? ["metaKey", "shiftKey", "h"];
 };
 watch(config, ensureShortcutDefaults, { deep: true, immediate: true });
-declare global {
-  interface Window {
-    apis: {
-      send: (channel: string, ...args: any[]) => void
-      invoke: (channel: string, ...args: any[]) => Promise<any>
-      onMessage: (callback: (message: any) => void) => void
-      copyText: (text: string) => void
-      platform: string
-    }
-  }
-}
-
-const { invoke, send, onMessage, platform } = window.apis;
+const { invoke, send, onMessage, platform } = apis;
 
 const edit = (type: string) => {
   data.editing = type;
