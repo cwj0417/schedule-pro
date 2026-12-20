@@ -32,21 +32,32 @@ jobs:
         with:
           node-version: "22.18.0"
           cache: pnpm
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
       - name: Install
         run: |
           pnpm install --frozen-lockfile
-      # electron-builder 26 在并发上传多个产物时会重复创建 Release, 这里先建 draft,
-      # 让所有上传都落到同一个 Release 上, 构建成功后再转正式发布
+      # 先建 draft Release, 构建并上传产物后再转正式, 避免失败留下公开的半成品
       - name: Resolve tag
         id: meta
         run: |
           VERSION=$(node -p "require('./package.json').version")
+          TAURI_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
           TAG="v$VERSION"
+          if [ "$TAURI_VERSION" != "$VERSION" ]; then
+            echo "::error::src-tauri/tauri.conf.json 版本 $TAURI_VERSION 与 package.json 版本 $VERSION 不一致"
+            exit 1
+          fi
           if [ "${{ github.event_name }}" = "push" ] && [ "$GITHUB_REF_NAME" != "$TAG" ]; then
             echo "::error::tag $GITHUB_REF_NAME 与 package.json 版本 $VERSION 不一致"
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -74,8 +85,43 @@ jobs:
           fi
       - name: Build
         run: pnpm build
+      - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          ARCH="$(uname -m)"
+          case "$ARCH" in
+            arm64) ARCH="arm64" ;;
+            x86_64) ARCH="x64" ;;
+            *) echo "::error::不支持的架构 $ARCH"; exit 1 ;;
+          esac
+          APP="src-tauri/target/release/bundle/macos/schedule-pro.app"
+          DMG="$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
+          if [ -z "$DMG" ] || [ ! -d "$APP" ]; then
+            echo "::error::未找到打包产物"
+            exit 1
+          fi
+          mkdir -p release-assets
+          # 产物文件名固定为 schedule-pro-{arch}.{ext}, 不带版本号,
+          # 这样 releases/latest/download/ 恒定指向最新发布的安装包, app 内更新器也按此命名下载
+          cp "$DMG" "release-assets/schedule-pro-${ARCH}.dmg"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "release-assets/schedule-pro-${ARCH}.zip"
+          # 兼容仍在使用旧 Electron 版更新器的用户: 生成 electron-updater 读取的 latest-mac.yml
+          ZIP="release-assets/schedule-pro-${ARCH}.zip"
+          SHA512="$(openssl dgst -sha512 -binary "$ZIP" | openssl base64 -A)"
+          SIZE="$(stat -f%z "$ZIP")"
+          cat > release-assets/latest-mac.yml <<EOF
+          version: ${{ steps.meta.outputs.version }}
+          files:
+            - url: schedule-pro-${ARCH}.zip
+              sha512: $SHA512
+              size: $SIZE
+          path: schedule-pro-${ARCH}.zip
+          sha512: $SHA512
+          releaseDate: '$(date -u +%Y-%m-%dT%H:%M:%S.000Z)'
+          EOF
+          gh release upload "$TAG" release-assets/* --clobber
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
