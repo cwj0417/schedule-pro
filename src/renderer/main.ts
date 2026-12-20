@@ -81,12 +81,19 @@ document.addEventListener('pointerout', (event) => {
     el.classList.remove('hover-fill-on')
 })
 
+// 禁用 WebView 默认右键菜单, 让应用更接近原生; 组件自身的 contextmenu 处理不受影响
+document.addEventListener('contextmenu', (event) => {
+    event.preventDefault()
+})
+
 // 自定义拖拽区域: 替代 Electron 的 -webkit-app-region: drag
 document.addEventListener('mousedown', (event) => {
     if (event.button !== 0 || event.detail > 1) return
     const target = event.target as HTMLElement | null
     if (!target || typeof target.closest !== 'function') return
-    if (target.closest('input, textarea, select, button, a, [contenteditable="true"], .nodragable, .cm-editor')) return
+    if (target.closest('.nodragable, .cm-editor')) return
+    // 首页搜索框在旧版属于标题栏拖拽区域, 显式标记后同样可拖动窗口
+    if (!target.closest('.drag-input') && target.closest('input, textarea, select, button, a, [contenteditable="true"]')) return
     const dragTarget = target.closest('.dragable, .page-name, .title-drag, [data-tauri-drag-region], .page-title')
     if (!dragTarget) return
     // 详情页标题栏整体不拖拽, 只有标题文字和右侧空白区域可拖拽

@@ -19,7 +19,7 @@
           borderWidth: searchContent ? '1px' : '',
           borderColor: searchContent ? 'var(--border-0)' : ''
         }">
-        <input type="text" class="w-full h-8 text-xs outline-none caret-transparent cursor-default bg-transparent search-input"
+        <input type="text" class="w-full h-8 text-xs outline-none caret-transparent cursor-default bg-transparent search-input drag-input"
           ref="searchInput" v-model="searchContent" @keydown.esc="searchContent = ''"
           :placeholder="showSearchHint ? '直接输入以搜索, esc 以清空' : ''" />
       </div>
